@@ -1,14 +1,14 @@
 /**
  * ============================================================================
- * HAND & EYE DEBUG OVERLAY RENDERER
+ * HAND, FACE, MOUTH & COMBO DEBUG OVERLAY RENDERER
  * ----------------------------------------------------------------------------
  * Draws both hands' 21 numbered landmarks & skeleton bones, 3D palm normal
- * arrows, cupped-hand scores, and face eye-tracking target rings + effective
- * trigger zones.
+ * arrows, cupped-hand scores, punch/launch indicators, active fusion banner,
+ * face eye-tracking target rings + Byakugan temple anchors + mouth jawOpen %.
  *
  * Includes smart badge layout that staggers Hand 1 & Hand 2 pills and clamps
- * them safely above the bottom floating toolbar (`canvasHeight - 104`) so
- * debug labels never overlap each other or UI controls.
+ * them safely above the Demo scene bar and floating toolbar (`canvasH - 144`)
+ * so debug labels never overlap each other or UI controls.
  * ============================================================================
  */
 
@@ -16,16 +16,27 @@ import { FACE_INDICES, TRACKING_CONFIG } from "./config.js";
 import { clamp } from "./math.js";
 import { getEyeTriggerRadius } from "./face.js";
 
+const FUSION_DEBUG_LABELS = {
+  steam: "VAPOR STYLE (Fire + Water)",
+  inferno: "INFERNO TORNADO (Fire + Wind)",
+  storm: "STORM STYLE (Water + Lightning)",
+  frost: "ICE STYLE (Water + Wind)",
+  plasma: "PLASMA FLARE (Fire + Lightning)",
+  odama: "ODAMA RASENGAN (2-Hand)",
+  shadowClone: "SHADOW CLONE CROSS-SEAL",
+};
+
 /**
- * Renders the optional Hand & Eye tracking debug overlay onto `ctx`.
+ * Renders the optional Hand, Eye, Mouth & Combo tracking debug overlay onto `ctx`.
  *
  * @param {CanvasRenderingContext2D} ctx
  * @param {Array} slots Persistent `[handSlot0, handSlot1]`
  * @param {object} faceState Persistent face state from `createFaceState()`
  * @param {object} settings Current studio settings (`eyeTriggerDistance`, etc.)
  * @param {{ width: number, height: number }} [viewSize] Optional CSS viewport dimensions
+ * @param {{ activeFusion?: string|null, fusionLabel?: string|null }} [comboInfo] Optional active fusion state
  */
-export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = null) {
+export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = null, comboInfo = null) {
   ctx.save();
 
   // Derive CSS viewport dimensions cleanly even when `viewSize` is omitted
@@ -34,9 +45,9 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
   const canvasW = (viewSize && viewSize.width) || (ctx.canvas ? ctx.canvas.width / dpr : 1280);
   const canvasH = (viewSize && viewSize.height) || (ctx.canvas ? ctx.canvas.height / dpr : 720);
 
-  // 1. Face eye target rings, almond contours, and effective trigger radii
+  // 1. Face eye target rings, almond contours, temple anchors, nose bridge & mouth jawOpen
   if (faceState && faceState.hasFace) {
-    const { tipRadius } = getEyeTriggerRadius(
+    const { tipRadius, bridgeRadius } = getEyeTriggerRadius(
       faceState.interEyeDist,
       settings ? settings.eyeTriggerDistance : 1.15
     );
@@ -67,9 +78,19 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
         ctx.stroke();
       }
 
+      // Byakugan temple/cheek anchor points
+      if (eye.templeAnchors && eye.templeAnchors.length > 0) {
+        ctx.fillStyle = "rgba(216, 180, 254, 0.85)";
+        for (const tp of eye.templeAnchors) {
+          ctx.beginPath();
+          ctx.arc(tp.x, tp.y, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
       // Iris target crosshair ring
-      ctx.strokeStyle = "#f43f5e";
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = eye.hardBlinkPulse ? "#e879f9" : "#f43f5e";
+      ctx.lineWidth = eye.hardBlinkPulse ? 2.6 : 1.8;
       ctx.beginPath();
       ctx.arc(eye.iris.x, eye.iris.y, Math.max(6, eye.irisRadius), 0, Math.PI * 2);
       ctx.stroke();
@@ -78,21 +99,101 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
       ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "alphabetic";
+      const blinkTag = eye.hardBlinkPulse ? " · HARD BLINK!" : "";
       ctx.fillText(
-        `${FACE_INDICES[key].label} Eye (blink ${Math.round(eye.blink * 100)}%)`,
+        `${FACE_INDICES[key].label} Eye (blink ${Math.round(eye.blink * 100)}%${blinkTag})`,
         eye.socket.x,
         eye.socket.y - eye.width * 0.65
       );
     }
 
-    // Nose bridge rigid anchor dot
-    ctx.fillStyle = "#a78bfa";
+    // Nose bridge rigid anchor dot & dual-eye bridge ring
+    ctx.fillStyle = faceState.bridgeCovered ? "#e879f9" : "#a78bfa";
     ctx.beginPath();
-    ctx.arc(faceState.noseBridge.x, faceState.noseBridge.y, 4, 0, Math.PI * 2);
+    ctx.arc(faceState.noseBridge.x, faceState.noseBridge.y, faceState.bridgeCovered ? 5.5 : 4, 0, Math.PI * 2);
     ctx.fill();
+
+    if (faceState.bridgeCovered) {
+      ctx.strokeStyle = "rgba(232, 121, 249, 0.55)";
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(faceState.noseBridge.x, faceState.noseBridge.y, bridgeRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Mouth tracking & jawOpen % indicator (for Fire Breath)
+    const mouth = faceState.mouth;
+    if (mouth && mouth.valid) {
+      ctx.strokeStyle = mouth.fireBreathActive ? "#fb923c" : "rgba(251, 191, 36, 0.72)";
+      ctx.lineWidth = mouth.fireBreathActive ? 2 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(mouth.leftCorner.x, mouth.leftCorner.y);
+      ctx.lineTo(mouth.upperLip.x, mouth.upperLip.y);
+      ctx.lineTo(mouth.rightCorner.x, mouth.rightCorner.y);
+      ctx.lineTo(mouth.lowerLip.x, mouth.lowerLip.y);
+      ctx.closePath();
+      ctx.stroke();
+
+      const jawPct = Math.round(clamp(mouth.jawOpen || 0, 0, 1) * 100);
+      const jawText = mouth.fireBreathActive
+        ? `jawOpen ${jawPct}% · FIRE BREATH`
+        : `jawOpen ${jawPct}%`;
+      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      const jw = ctx.measureText(jawText).width + 14;
+      const jh = 19;
+      const jx = clamp(mouth.center.x, jw * 0.5 + 10, Math.max(jw * 0.5 + 10, canvasW - jw * 0.5 - 10));
+      const jy = clamp(mouth.lowerLip.y + 18, 68, Math.max(72, canvasH - 144));
+
+      ctx.fillStyle = mouth.fireBreathActive ? "rgba(124, 45, 18, 0.90)" : "rgba(11, 11, 15, 0.84)";
+      ctx.strokeStyle = mouth.fireBreathActive ? "#fb923c" : "rgba(251, 191, 36, 0.6)";
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(jx - jw * 0.5, jy - jh * 0.5, jw, jh, 999);
+      } else {
+        ctx.rect(jx - jw * 0.5, jy - jh * 0.5, jw, jh);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = mouth.fireBreathActive ? "#ffedd5" : "#fef3c7";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(jawText, jx, jy + 0.5);
+    }
   }
 
-  // 2. Both hands' 21 numbered dots, bones, and palm normal arrows
+  // 2. Active Elemental Fusion Debug Pill (top-center, safely below status header)
+  const fusionKey = comboInfo && (comboInfo.activeFusion || comboInfo.fusionLabel);
+  if (fusionKey) {
+    const fusionText = `FUSION · ${FUSION_DEBUG_LABELS[fusionKey] || String(fusionKey).toUpperCase()}`;
+    ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    const fw = ctx.measureText(fusionText).width + 20;
+    const fh = 22;
+    const fx = canvasW * 0.5;
+    const fy = 74;
+
+    ctx.fillStyle = "rgba(17, 12, 28, 0.92)";
+    ctx.strokeStyle = "#c084fc";
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(fx - fw * 0.5, fy - fh * 0.5, fw, fh, 999);
+    } else {
+      ctx.rect(fx - fw * 0.5, fy - fh * 0.5, fw, fh);
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#f5d0fe";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(fusionText, fx, fy + 0.5);
+  }
+
+  // 3. Both hands' 21 numbered dots, bones, and palm normal arrows
   const slotColors = ["#a78bfa", "#38bdf8"];
   const pendingPills = [];
 
@@ -156,8 +257,16 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
       ctx.fillText(String(i), pt.x, pt.y + 0.5);
     }
 
-    // Prepare slot debug pill layout (staggered and safely clamped above bottom toolbar)
-    const label = `H${slotIndex + 1} · ${slot.stableGesture} · cup ${(slot.cuppedScore * 100).toFixed(0)}%`;
+    // Prepare slot debug pill layout (staggered and safely clamped above demo bar & bottom toolbar)
+    const tags = [];
+    if ((slot.punchImpulse || 0) > 0.12 || slot.punchTriggered) {
+      tags.push(`PUNCH ${Math.round(clamp(slot.punchImpulse || 1, 0, 1) * 100)}%`);
+    }
+    if (slot.launchEvent || (slot.launchCooldown || 0) > 0.18) {
+      tags.push("LAUNCH");
+    }
+    const extraSuffix = tags.length > 0 ? ` · ${tags.join(" · ")}` : "";
+    const label = `H${slotIndex + 1} · ${slot.stableGesture} · cup ${(slot.cuppedScore * 100).toFixed(0)}%${extraSuffix}`;
     ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     const tw = ctx.measureText(label).width + 16;
     const th = 22;
@@ -179,10 +288,11 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
       x: clampedX,
       y: clampedY,
       maxSafeY,
+      highlight: tags.length > 0,
     });
   }
 
-  // 3. Resolve pairwise overlap between Hand 1 and Hand 2 debug pills
+  // 4. Resolve pairwise overlap between Hand 1 and Hand 2 debug pills
   if (pendingPills.length === 2) {
     const a = pendingPills[0];
     const b = pendingPills[1];
@@ -190,12 +300,10 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
     const minVertGap = 28;
 
     if (Math.abs(a.x - b.x) < minHorizGap && Math.abs(a.y - b.y) < minVertGap) {
-      // Try separating vertically first (raise slot 0 pill above slot 1, staying clear of toolbar)
       const stackedTopY = clamp(Math.min(a.y, b.y) - minVertGap, 68, a.maxSafeY - minVertGap);
       a.y = stackedTopY;
       b.y = clamp(Math.max(b.y, stackedTopY + minVertGap), 68, b.maxSafeY);
 
-      // Gentle outward horizontal nudge if hands are tightly side-by-side
       const leftPill = a.wristX <= b.wristX ? a : b;
       const rightPill = leftPill === a ? b : a;
       leftPill.x = clamp(leftPill.x - 16, leftPill.tw * 0.5 + 12, canvasW - leftPill.tw * 0.5 - 12);
@@ -203,7 +311,7 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
     }
   }
 
-  // 4. Paint resolved debug pills (with subtle connector line if shifted from wrist)
+  // 5. Paint resolved debug pills (with subtle connector line if shifted from wrist)
   ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -223,9 +331,9 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
       ctx.globalAlpha = 1;
     }
 
-    ctx.fillStyle = "rgba(11, 11, 15, 0.90)";
-    ctx.strokeStyle = pill.accent;
-    ctx.lineWidth = 1.2;
+    ctx.fillStyle = pill.highlight ? "rgba(42, 16, 62, 0.94)" : "rgba(11, 11, 15, 0.90)";
+    ctx.strokeStyle = pill.highlight ? "#f472b6" : pill.accent;
+    ctx.lineWidth = pill.highlight ? 1.5 : 1.2;
     ctx.beginPath();
     if (typeof ctx.roundRect === "function") {
       ctx.roundRect(pill.x - pill.tw * 0.5, pill.y - pill.th * 0.5, pill.tw, pill.th, 999);

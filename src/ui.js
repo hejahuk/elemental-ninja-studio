@@ -1,12 +1,19 @@
 /**
  * DOM references, status pill/badge controller, settings drawer sync,
- * friendly error overlays, toast notifications, and Snapshot PNG export.
+ * Anime Jutsu Combo Banner, 3s Pose Countdown, Recording indicator,
+ * Background Modes, friendly error overlays, toast notifications,
+ * shared composite frame renderer, and Snapshot PNG export.
  */
+
+import { getCoverTransform as defaultGetCoverTransform } from "./mapping.js";
 
 const EFFECT_LABELS = {
   fire: "Fireball",
   water: "Water",
+  lightning: "Lightning",
+  wind: "Wind",
   rasengan: "Rasengan",
+  fist: "Chakra Fist",
 };
 
 /**
@@ -19,6 +26,14 @@ export function getDomRefs() {
     canvas: document.getElementById("fx-canvas"),
     shutterFlash: document.getElementById("shutter-flash"),
     toast: document.getElementById("toast"),
+
+    // Countdown & Anime Jutsu Combo Banner overlays
+    countdownOverlay: document.getElementById("countdownOverlay"),
+    countdownNumber: document.getElementById("countdownNumber"),
+    countdownSub: document.getElementById("countdownSub"),
+    jutsuBanner: document.getElementById("jutsuBanner"),
+    jutsuBannerTitle: document.getElementById("jutsuBannerTitle"),
+    jutsuBannerSubtitle: document.getElementById("jutsuBannerSubtitle"),
 
     // Status pill
     h1Dot: document.getElementById("h1-dot"),
@@ -63,11 +78,20 @@ export function getDomRefs() {
 
     // Top-right tools & settings drawer
     snapshotBtn: document.getElementById("snapshot-btn"),
+    timerSnapshotBtn: document.getElementById("timer-snapshot-btn"),
+    recordBtn: document.getElementById("record-btn"),
+    recordLabel: document.getElementById("record-label"),
     settingsToggleBtn: document.getElementById("settings-toggle-btn"),
     settingsCloseBtn: document.getElementById("settings-close-btn"),
     settingsDrawer: document.getElementById("settings-drawer"),
     eyeStyleButtons: Array.from(document.querySelectorAll(".eye-style-btn")),
     eyeLockButtons: Array.from(document.querySelectorAll(".eye-lock-btn")),
+    dualEyeToggle: document.getElementById("dual-eye-toggle"),
+    chakraThemeButtons: Array.from(document.querySelectorAll(".chakra-theme-btn")),
+    backgroundModeButtons: Array.from(document.querySelectorAll(".bg-mode-btn")),
+    projectilesToggle: document.getElementById("fx-projectiles-toggle"),
+    fireBreathToggle: document.getElementById("fx-firebreath-toggle"),
+    amaterasuToggle: document.getElementById("fx-amaterasu-toggle"),
     revealDurationSection: document.getElementById("reveal-duration-section"),
     revealTimerSlider: document.getElementById("reveal-timer-slider"),
     revealTimerVal: document.getElementById("reveal-timer-val"),
@@ -81,19 +105,33 @@ export function getDomRefs() {
 
 /**
  * Draw the dark studio demo backdrop onto an export canvas when no live
- * webcam video frame is available (e.g., Interactive Demo Mode).
+ * webcam video frame is available (e.g., Interactive Demo Mode in webcam bg).
  */
 function drawDemoBackdrop(octx, w, h) {
   octx.fillStyle = "#07070b";
   octx.fillRect(0, 0, w, h);
 
-  const purpleGlow = octx.createRadialGradient(w * 0.5, h * 0.44, 0, w * 0.5, h * 0.44, Math.max(w, h) * 0.52);
+  const purpleGlow = octx.createRadialGradient(
+    w * 0.5,
+    h * 0.44,
+    0,
+    w * 0.5,
+    h * 0.44,
+    Math.max(w, h) * 0.52
+  );
   purpleGlow.addColorStop(0, "rgba(124, 58, 237, 0.2)");
   purpleGlow.addColorStop(1, "rgba(7, 7, 11, 0)");
   octx.fillStyle = purpleGlow;
   octx.fillRect(0, 0, w, h);
 
-  const cyanGlow = octx.createRadialGradient(w * 0.5, h * 0.28, 0, w * 0.5, h * 0.28, Math.max(w, h) * 0.36);
+  const cyanGlow = octx.createRadialGradient(
+    w * 0.5,
+    h * 0.28,
+    0,
+    w * 0.5,
+    h * 0.28,
+    Math.max(w, h) * 0.36
+  );
   cyanGlow.addColorStop(0, "rgba(56, 189, 248, 0.09)");
   cyanGlow.addColorStop(1, "rgba(7, 7, 11, 0)");
   octx.fillStyle = cyanGlow;
@@ -101,9 +139,69 @@ function drawDemoBackdrop(octx, w, h) {
 }
 
 /**
- * Merge <video> (respecting Mirror Mode & object-fit:cover crop) + <canvas>
- * VFX overlay into a downloadable PNG file. Falls back to the dark studio
- * backdrop when capturing in Demo Mode without a webcam stream.
+ * Render a single composite frame (background/mirrored video + VFX overlay)
+ * into `ctx` at dimensions `w × h`. Shared identically by Snapshot PNG and
+ * `.webm` Video Recorder so Mirror Mode & Background Mode (`webcam`, `dark`,
+ * `greenscreen`) always match the live stage pixel-for-pixel.
+ *
+ * @param {CanvasRenderingContext2D} octx
+ * @param {number} w
+ * @param {number} h
+ * @param {HTMLVideoElement} video
+ * @param {HTMLCanvasElement} overlayCanvas
+ * @param {object} settings - `{ mirror, backgroundMode }`
+ * @param {boolean} [isDemo]
+ * @param {Function} [getCoverTransform]
+ */
+export function drawCompositeFrame(
+  octx,
+  w,
+  h,
+  video,
+  overlayCanvas,
+  settings = {},
+  isDemo = false,
+  getCoverTransform = defaultGetCoverTransform
+) {
+  const bgMode = settings?.backgroundMode || "webcam";
+  const mirror = settings?.mirror !== false;
+
+  if (bgMode === "greenscreen") {
+    octx.fillStyle = "#00ff00";
+    octx.fillRect(0, 0, w, h);
+  } else if (bgMode === "dark") {
+    octx.fillStyle = "#07070b";
+    octx.fillRect(0, 0, w, h);
+  } else {
+    const hasLiveVideo =
+      !isDemo && video && video.readyState >= 2 && video.videoWidth > 0 && video.srcObject;
+
+    if (hasLiveVideo) {
+      octx.fillStyle = "#07070b";
+      octx.fillRect(0, 0, w, h);
+
+      const cover = getCoverTransform(video, w, h);
+      octx.save();
+      if (mirror) {
+        octx.translate(w, 0);
+        octx.scale(-1, 1);
+      }
+      octx.drawImage(video, cover.offsetX, cover.offsetY, cover.renderedW, cover.renderedH);
+      octx.restore();
+    } else {
+      drawDemoBackdrop(octx, w, h);
+    }
+  }
+
+  // Composite live VFX canvas directly over the backdrop or video
+  if (overlayCanvas && overlayCanvas.width > 0 && overlayCanvas.height > 0) {
+    octx.drawImage(overlayCanvas, 0, 0, w, h);
+  }
+}
+
+/**
+ * Merge stage background / <video> (respecting Mirror Mode & Background Mode)
+ * + <canvas> VFX overlay into a downloadable PNG file.
  *
  * @param {object} options
  * @param {HTMLVideoElement} options.video
@@ -113,8 +211,9 @@ function drawDemoBackdrop(octx, w, h) {
  * @param {number} options.viewHeight
  * @param {number} options.dpr
  * @param {boolean} options.mirror
+ * @param {string} [options.backgroundMode]
  * @param {boolean} [options.isDemo]
- * @param {Function} options.getCoverTransform
+ * @param {Function} [options.getCoverTransform]
  * @param {Function} [options.onSaved]
  */
 export function captureSnapshotPng({
@@ -125,8 +224,9 @@ export function captureSnapshotPng({
   viewHeight,
   dpr,
   mirror,
+  backgroundMode = "webcam",
   isDemo = false,
-  getCoverTransform,
+  getCoverTransform = defaultGetCoverTransform,
   onSaved,
 }) {
   const out = document.createElement("canvas");
@@ -136,35 +236,23 @@ export function captureSnapshotPng({
   out.height = h;
   const octx = out.getContext("2d");
 
-  const hasLiveVideo =
-    !isDemo && video && video.readyState >= 2 && video.videoWidth > 0 && video.srcObject;
-
-  if (hasLiveVideo) {
-    octx.fillStyle = "#07070b";
-    octx.fillRect(0, 0, w, h);
-
-    const cover = getCoverTransform(video, w, h);
-    octx.save();
-    if (mirror) {
-      octx.translate(w, 0);
-      octx.scale(-1, 1);
-    }
-    octx.drawImage(video, cover.offsetX, cover.offsetY, cover.renderedW, cover.renderedH);
-    octx.restore();
-  } else {
-    drawDemoBackdrop(octx, w, h);
-  }
-
-  // Composite live VFX canvas directly over the video or dark demo backdrop
-  if (canvas && canvas.width > 0 && canvas.height > 0) {
-    octx.drawImage(canvas, 0, 0, w, h);
-  }
+  drawCompositeFrame(
+    octx,
+    w,
+    h,
+    video,
+    canvas,
+    { mirror, backgroundMode },
+    isDemo,
+    getCoverTransform
+  );
 
   // Brief studio shutter flash
   if (shutterFlash) {
+    shutterFlash.classList.remove("is-poof");
     shutterFlash.classList.add("is-flashing");
     requestAnimationFrame(() => {
-      setTimeout(() => shutterFlash.classList.remove("is-flashing"), 40);
+      setTimeout(() => shutterFlash.classList.remove("is-flashing"), 45);
     });
   }
 
@@ -179,6 +267,13 @@ export function captureSnapshotPng({
   }
 }
 
+function formatRecTime(seconds) {
+  const clamped = Math.max(0, Math.floor(Number(seconds) || 0));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 /**
  * Create a lightweight UI controller bound to the cached DOM elements.
  *
@@ -186,6 +281,9 @@ export function captureSnapshotPng({
  */
 export function createUIController(dom) {
   let toastTimer = null;
+  let bannerTimer = null;
+  let countdownInterval = null;
+  let countdownActive = false;
 
   function showToast(text, durationMs = 2200) {
     if (!dom.toast) return;
@@ -197,12 +295,141 @@ export function createUIController(dom) {
     }, durationMs);
   }
 
+  function triggerScreenFlash(type = "shutter") {
+    if (!dom.shutterFlash) return;
+    const cls = type === "poof" ? "is-poof" : "is-flashing";
+    dom.shutterFlash.classList.remove("is-flashing", "is-poof");
+    // Force reflow so rapid successive flashes still pulse crisply
+    void dom.shutterFlash.offsetWidth;
+    dom.shutterFlash.classList.add(cls);
+    requestAnimationFrame(() => {
+      setTimeout(() => dom.shutterFlash.classList.remove(cls), type === "poof" ? 55 : 45);
+    });
+  }
+
+  function showJutsuBanner(title, subtitle = "", accentColor = "#8b2bff", durationMs = 2400) {
+    if (!dom.jutsuBanner || !title) return;
+    if (dom.jutsuBannerTitle) dom.jutsuBannerTitle.textContent = title;
+    if (dom.jutsuBannerSubtitle) {
+      dom.jutsuBannerSubtitle.textContent = subtitle || "";
+      dom.jutsuBannerSubtitle.style.display = subtitle ? "" : "none";
+    }
+    dom.jutsuBanner.style.setProperty("--banner-accent", accentColor || "#8b2bff");
+    dom.jutsuBanner.classList.remove("is-visible");
+    dom.jutsuBanner.setAttribute("aria-hidden", "false");
+    void dom.jutsuBanner.offsetWidth;
+    dom.jutsuBanner.classList.add("is-visible");
+
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => {
+      dom.jutsuBanner.classList.remove("is-visible");
+      dom.jutsuBanner.setAttribute("aria-hidden", "true");
+    }, durationMs);
+  }
+
+  function cancelSnapshotCountdown() {
+    if (countdownInterval) {
+      clearInterval(countdownInterval);
+      countdownInterval = null;
+    }
+    countdownActive = false;
+    if (dom.countdownOverlay) {
+      dom.countdownOverlay.classList.remove("is-visible", "is-tick");
+      dom.countdownOverlay.setAttribute("aria-hidden", "true");
+    }
+    if (dom.timerSnapshotBtn) {
+      dom.timerSnapshotBtn.setAttribute("aria-pressed", "false");
+    }
+  }
+
+  function isCountdownActive() {
+    return countdownActive;
+  }
+
+  /**
+   * Run a crisp centered `3 → 2 → 1` pose countdown, firing `onBeep(remaining, isFinal)`
+   * on each tick and `onCapture()` when the timer reaches 0.
+   */
+  function startSnapshotCountdown(seconds = 3, onBeep, onCapture) {
+    if (countdownActive) {
+      cancelSnapshotCountdown();
+      return () => {};
+    }
+
+    let remaining = Math.max(1, Math.round(Number(seconds) || 3));
+    countdownActive = true;
+
+    if (dom.timerSnapshotBtn) {
+      dom.timerSnapshotBtn.setAttribute("aria-pressed", "true");
+    }
+
+    const showTick = (num) => {
+      if (!dom.countdownOverlay) return;
+      if (dom.countdownNumber) dom.countdownNumber.textContent = String(num);
+      if (dom.countdownSub) {
+        dom.countdownSub.textContent = num === 1 ? "Hold steady!" : "Strike your pose!";
+      }
+      dom.countdownOverlay.setAttribute("aria-hidden", "false");
+      dom.countdownOverlay.classList.add("is-visible");
+      dom.countdownOverlay.classList.remove("is-tick");
+      void dom.countdownOverlay.offsetWidth;
+      dom.countdownOverlay.classList.add("is-tick");
+    };
+
+    showTick(remaining);
+    if (typeof onBeep === "function") {
+      onBeep(remaining, false);
+    }
+
+    countdownInterval = setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        showTick(remaining);
+        if (typeof onBeep === "function") {
+          onBeep(remaining, false);
+        }
+      } else {
+        cancelSnapshotCountdown();
+        if (typeof onBeep === "function") {
+          onBeep(0, true);
+        }
+        if (typeof onCapture === "function") {
+          onCapture();
+        }
+      }
+    }, 1000);
+
+    return cancelSnapshotCountdown;
+  }
+
+  function setRecordingState(active, elapsedSec = 0, maxSec = 15) {
+    if (!dom.recordBtn) return;
+    const isRec = Boolean(active);
+    dom.recordBtn.classList.toggle("is-recording", isRec);
+    dom.recordBtn.setAttribute("aria-pressed", String(isRec));
+    if (dom.recordLabel) {
+      dom.recordLabel.textContent = `REC ${formatRecTime(elapsedSec)}`;
+    }
+    dom.recordBtn.title = isRec
+      ? `Stop Recording (${formatRecTime(elapsedSec)} / ${formatRecTime(maxSec)}) (R)`
+      : `Record Video up to ${maxSec}s .webm (R)`;
+  }
+
+  function applyBackgroundMode(mode = "webcam") {
+    const normalized = mode === "dark" || mode === "greenscreen" ? mode : "webcam";
+    if (dom.stage) {
+      dom.stage.dataset.bg = normalized;
+      dom.stage.classList.toggle("bg-dark", normalized === "dark");
+      dom.stage.classList.toggle("bg-greenscreen", normalized === "greenscreen");
+    }
+  }
+
   function formatHandSlotStatus(slot, isOdama, eyeStyle, effectRegistry) {
     if (!slot) return { label: "Idle", state: "idle" };
     if (slot.stableGesture === "eye_cover") {
       return {
         label: "Eye",
-        state: eyeStyle === "rinnegan" ? "rinnegan" : "mangekyo",
+        state: eyeStyle || "mangekyo",
       };
     }
     if (slot.activeEffectId === "rasengan" && isOdama) {
@@ -210,7 +437,10 @@ export function createUIController(dom) {
     }
     if (slot.activeEffectId) {
       const regEntry = effectRegistry && effectRegistry[slot.activeEffectId];
-      const label = (regEntry && regEntry.label) || EFFECT_LABELS[slot.activeEffectId] || slot.activeEffectId;
+      const label =
+        (regEntry && regEntry.label) ||
+        EFFECT_LABELS[slot.activeEffectId] ||
+        slot.activeEffectId;
       return { label, state: slot.activeEffectId };
     }
     return { label: "Idle", state: "idle" };
@@ -344,6 +574,30 @@ export function createUIController(dom) {
       btn.setAttribute("aria-pressed", String(btn.dataset.eyeLock === settings.eyeLockMode));
     }
 
+    if (dom.dualEyeToggle) {
+      dom.dualEyeToggle.checked = Boolean(settings.dualEyeMode);
+    }
+
+    for (const btn of dom.chakraThemeButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.theme === (settings.chakraTheme || "classic")));
+    }
+
+    const bgMode = settings.backgroundMode || "webcam";
+    for (const btn of dom.backgroundModeButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.bgMode === bgMode));
+    }
+    applyBackgroundMode(bgMode);
+
+    if (dom.projectilesToggle) {
+      dom.projectilesToggle.checked = settings.projectilesEnabled !== false;
+    }
+    if (dom.fireBreathToggle) {
+      dom.fireBreathToggle.checked = settings.fireBreathEnabled !== false;
+    }
+    if (dom.amaterasuToggle) {
+      dom.amaterasuToggle.checked = settings.amaterasuEnabled !== false;
+    }
+
     dom.revealDurationSection.style.opacity = settings.eyeLockMode === "auto" ? "1" : "0.45";
     dom.revealTimerSlider.value = String(settings.eyeRevealSeconds);
     dom.revealTimerVal.textContent = `${Number(settings.eyeRevealSeconds).toFixed(1)}s`;
@@ -357,6 +611,13 @@ export function createUIController(dom) {
 
   return {
     showToast,
+    triggerScreenFlash,
+    showJutsuBanner,
+    startSnapshotCountdown,
+    cancelSnapshotCountdown,
+    isCountdownActive,
+    setRecordingState,
+    applyBackgroundMode,
     updateStatusPill,
     setCameraBadge,
     setFps,

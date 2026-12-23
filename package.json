@@ -1,11 +1,11 @@
 {
   "name": "elemental-ninja-studio",
-  "version": "1.0.0",
-  "description": "Real-time dual-hand and face/eye webcam tracking with Fireball, Water, Rasengan, Odama Rasengan, Steam Burst, and Sharingan/Rinnegan Canvas 2D VFX.",
+  "version": "2.0.0",
+  "description": "Real-time dual-hand and face/eye/mouth webcam tracking with Fireball, Water, Chidori Lightning, Wind Vortex, Rasengan, Chakra Fist, Elemental Fusions, Fire Breath, 7 Dojutsu Eye Styles, Chakra Color Themes, Green Screen, and .webm Video Recording.",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "python3 -m http.server 8000",
-    "check": "node --input-type=module -e \"import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(d + '/' + e.name) : (e.name.endsWith('.js') ? [d + '/' + e.name] : [])); const files = walk('src'); for (const f of files) { execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' }); } console.log('Syntax OK (' + files.length + ' files)');\""
+    "check": "node --input-type=module -e \"import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(d + '/' + e.name) : (e.name.endsWith('.js') ? [d + '/' + e.name] : [])); const files = walk('src').sort(); for (const f of files) { execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' }); } console.log('Syntax OK (' + files.length + ' files)');\""
   }
 }

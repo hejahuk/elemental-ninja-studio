@@ -1,11 +1,11 @@
 /**
  * ============================================================================
- * FACE & EYE TRACKING WITH OCCLUSION FALLBACK & TIGHT PROXIMITY DETECTION
+ * FACE, EYE, MOUTH & TEMPLE TRACKING WITH OCCLUSION FALLBACK
  * ----------------------------------------------------------------------------
  * Tracks iris centers (468, 473), almond eyelid contours, blink blendshapes,
- * and calibrates rigid head-relative eye offsets (via nose bridge, head roll,
- * eyebrows, and opposite eye) so covering an eye keeps the eye socket locked
- * cleanly behind/between the fingers.
+ * hard-blink pulses (Amaterasu), Byakugan temple vein anchors, mouth jawOpen
+ * (Fire Breath), dual-eye / nose-bridge cover detection, and rigid head-relative
+ * eye occlusion reconstruction.
  * ============================================================================
  */
 
@@ -14,7 +14,7 @@ import { clamp, lerp, smoothFactor, dist2D } from "./math.js";
 import { mapLandmarkToCanvas } from "./mapping.js";
 
 /**
- * Creates the persistent face and dual-eye tracking state container.
+ * Creates the persistent face, dual-eye, temple-anchor, and mouth tracking state.
  */
 export function createFaceState() {
   const makeEye = () => ({
@@ -22,17 +22,35 @@ export function createFaceState() {
     iris: { x: 0, y: 0 },
     socket: { x: 0, y: 0 },
     contour: [],
+    templeAnchors: [], // Outer temple / cheek anchors for Byakugan radial veins
     width: 36,
     height: 14,
     irisRadius: 11,
     roll: 0,
     blink: 0,
+    prevBlink: 0,
+    hardBlinkPulse: false,
+    hardBlinkCooldown: 0,
+    blinkArmed: true,
     // Calibrated local offsets relative to nose-bridge + opposite-eye / brow rigid bases
-    calibOppUV: null,  // { u, v } in opposite-eye basis
-    calibNoseUV: null, // { u, v } in forehead-chin vertical head basis
-    calibBrowOffset: null, // { u, v } relative to eyebrow in head basis
+    calibOppUV: null,
+    calibNoseUV: null,
+    calibBrowOffset: null,
     calibWidthRatio: 0.34,
     calibIrisRatio: 0.115,
+  });
+
+  const makeMouth = () => ({
+    valid: false,
+    center: { x: 0, y: 0 },
+    upperLip: { x: 0, y: 0 },
+    lowerLip: { x: 0, y: 0 },
+    leftCorner: { x: 0, y: 0 },
+    rightCorner: { x: 0, y: 0 },
+    width: 48,
+    height: 8,
+    jawOpen: 0,
+    fireBreathActive: false,
   });
 
   return {
@@ -43,26 +61,34 @@ export function createFaceState() {
     interEyeDist: 100,
     headRoll: 0,
     noseBridge: { x: 0, y: 0 },
+    noseUpper: { x: 0, y: 0 },
     noseTip: { x: 0, y: 0 },
+    coveredEyes: [],
+    bridgeCovered: false,
     eyes: {
       right: makeEye(),
       left: makeEye(),
     },
+    mouth: makeMouth(),
     reset() {
       this.hasFace = false;
       this.missedMs = 999;
       this.rawLandmarks = null;
       this.blendshapes = {};
+      this.coveredEyes = [];
+      this.bridgeCovered = false;
       this.eyes.right = makeEye();
       this.eyes.left = makeEye();
+      this.mouth = makeMouth();
     },
   };
 }
 
 /**
- * Updates face and eye geometry from raw 478-point FaceLandmarker landmarks.
- * Maintains a 1200 ms face-loss grace period while Eye Mode is active
- * (650 ms otherwise) and reconstructs occluded eyes using rigid head anchors.
+ * Updates face, eye, temple, hard-blink, and mouth geometry from raw 478-point
+ * FaceLandmarker landmarks. Maintains a 1200 ms face-loss grace period while
+ * Eye Mode is active (650 ms otherwise) and reconstructs occluded eyes using
+ * rigid head anchors.
  *
  * @param {object} faceState Persistent state created by `createFaceState()`
  * @param {number} dt Clamped delta time in seconds
@@ -82,6 +108,15 @@ export function updateFaceFromLandmarks(
   const lms = faceState.rawLandmarks;
   const anyOccluded = Boolean(occludedEyes && (occludedEyes.right || occludedEyes.left));
 
+  // Always reset per-frame hard blink pulses & advance cooldowns
+  for (const key of ["right", "left"]) {
+    const eye = faceState.eyes[key];
+    if (eye) {
+      eye.hardBlinkPulse = false;
+      eye.hardBlinkCooldown = Math.max(0, (eye.hardBlinkCooldown || 0) - dt);
+    }
+  }
+
   if (!lms || lms.length < 478) {
     faceState.missedMs += dt * 1000;
     const graceMs =
@@ -90,6 +125,11 @@ export function updateFaceFromLandmarks(
         : TRACKING_CONFIG.faceGraceIdleMs;
     if (faceState.missedMs > graceMs) {
       faceState.hasFace = false;
+      if (faceState.mouth) {
+        faceState.mouth.valid = false;
+        faceState.mouth.jawOpen = lerp(faceState.mouth.jawOpen || 0, 0, smoothFactor(10, dt));
+        faceState.mouth.fireBreathActive = false;
+      }
     }
     return;
   }
@@ -99,16 +139,20 @@ export function updateFaceFromLandmarks(
   const mapPt = (idx) => mapLandmarkToCanvas(lms[idx], cover, mirrored);
 
   const bridge = mapPt(FACE_INDICES.noseBridge);
+  const noseUpper = mapPt(FACE_INDICES.noseUpper);
   const noseTip = mapPt(FACE_INDICES.noseTip);
   const forehead = mapPt(FACE_INDICES.forehead);
   const chin = mapPt(FACE_INDICES.chin);
 
   if (!faceState.hasFace) {
     faceState.noseBridge = { x: bridge.x, y: bridge.y };
+    faceState.noseUpper = { x: noseUpper.x, y: noseUpper.y };
     faceState.noseTip = { x: noseTip.x, y: noseTip.y };
   } else {
     faceState.noseBridge.x = lerp(faceState.noseBridge.x, bridge.x, smoothA);
     faceState.noseBridge.y = lerp(faceState.noseBridge.y, bridge.y, smoothA);
+    faceState.noseUpper.x = lerp(faceState.noseUpper.x, noseUpper.x, smoothA);
+    faceState.noseUpper.y = lerp(faceState.noseUpper.y, noseUpper.y, smoothA);
     faceState.noseTip.x = lerp(faceState.noseTip.x, noseTip.x, smoothA);
     faceState.noseTip.y = lerp(faceState.noseTip.y, noseTip.y, smoothA);
   }
@@ -124,6 +168,8 @@ export function updateFaceFromLandmarks(
     const brow = mapPt(def.brow);
     const irisCenter = mapPt(def.irisCenter);
     const contour = def.contour.map(mapPt);
+    const templeIndices = def.temple || (key === "right" ? FACE_INDICES.rightTemple : FACE_INDICES.leftTemple) || [];
+    const templeAnchors = templeIndices.map(mapPt);
 
     // Measure iris radius from perimeter ring landmarks (469..472 or 474..477)
     let ringDistSum = 0;
@@ -150,6 +196,7 @@ export function updateFaceFromLandmarks(
       irisCenter,
       socket,
       contour,
+      templeAnchors,
       width,
       height,
       irisRadius,
@@ -177,6 +224,9 @@ export function updateFaceFromLandmarks(
     ? lerp(faceState.headRoll, noseHeadRoll, smoothFactor(12, dt))
     : noseHeadRoll;
 
+  const hardBlinkThreshold = TRACKING_CONFIG.hardBlinkThreshold || 0.72;
+  const hardBlinkCooldownSec = TRACKING_CONFIG.hardBlinkCooldownSec || 1.5;
+
   // Update each eye, using rigid-head occlusion fallback whenever a hand covers that eye
   for (const key of ["right", "left"]) {
     const otherKey = key === "right" ? "left" : "right";
@@ -185,6 +235,18 @@ export function updateFaceFromLandmarks(
     const rawOther = rawEyes[otherKey];
     const isOccluded = Boolean(occludedEyes[key]);
     const otherVisible = !occludedEyes[otherKey];
+
+    // Smooth temple/cheek anchors for Byakugan veins (always updated from outer face contour)
+    if (raw.templeAnchors.length > 0) {
+      if (!eye.templeAnchors || eye.templeAnchors.length !== raw.templeAnchors.length) {
+        eye.templeAnchors = raw.templeAnchors.map((p) => ({ x: p.x, y: p.y }));
+      } else {
+        for (let i = 0; i < raw.templeAnchors.length; i++) {
+          eye.templeAnchors[i].x = lerp(eye.templeAnchors[i].x, raw.templeAnchors[i].x, smoothA);
+          eye.templeAnchors[i].y = lerp(eye.templeAnchors[i].y, raw.templeAnchors[i].y, smoothA);
+        }
+      }
+    }
 
     if (!isOccluded) {
       // Calibrate rigid head-relative offsets while the eye is clearly visible
@@ -251,6 +313,23 @@ export function updateFaceFromLandmarks(
         }
       }
       eye.roll = faceState.headRoll;
+
+      // Hard Blink Pulse detection (Amaterasu trigger): fires once when blink rises sharply > 0.72
+      const prevRawBlink = eye.prevBlink || 0;
+      const blinkDelta = raw.blink - prevRawBlink;
+      if (raw.blink < 0.42) {
+        eye.blinkArmed = true;
+      }
+      if (
+        raw.blink > hardBlinkThreshold &&
+        eye.hardBlinkCooldown <= 0 &&
+        (eye.blinkArmed || blinkDelta > 0.25)
+      ) {
+        eye.hardBlinkPulse = true;
+        eye.hardBlinkCooldown = hardBlinkCooldownSec;
+        eye.blinkArmed = false;
+      }
+      eye.prevBlink = raw.blink;
       eye.blink = lerp(eye.blink, raw.blink, smoothFactor(26, dt));
       eye.valid = true;
     } else if (eye.valid) {
@@ -286,7 +365,62 @@ export function updateFaceFromLandmarks(
       eye.iris.y = lerp(eye.iris.y, eye.socket.y, occAlpha);
       eye.roll = faceState.headRoll;
       eye.blink = lerp(eye.blink, 0, occAlpha);
+      eye.prevBlink = 0;
     }
+  }
+
+  // Extract mouth landmarks & jawOpen (blendshape + geometric lip-gap fallback)
+  const mouthIdx = FACE_INDICES.mouth;
+  if (mouthIdx && faceState.mouth) {
+    const upperLip = mapPt(mouthIdx.upperLip);
+    const lowerLip = mapPt(mouthIdx.lowerLip);
+    const leftCorner = mapPt(mouthIdx.leftCorner);
+    const rightCorner = mapPt(mouthIdx.rightCorner);
+    const mWidth = Math.max(8, dist2D(leftCorner, rightCorner));
+    const mHeight = dist2D(upperLip, lowerLip);
+    const mCenter = {
+      x: (upperLip.x + lowerLip.x) * 0.5,
+      y: (upperLip.y + lowerLip.y) * 0.5,
+    };
+
+    const lipRatio = mHeight / mWidth;
+    const geoJawOpen = clamp((lipRatio - 0.12) / 0.42, 0, 1);
+    const bsJawOpen = faceState.blendshapes.jawOpen;
+    const rawJawOpen =
+      typeof bsJawOpen === "number" && Number.isFinite(bsJawOpen)
+        ? clamp(Math.max(bsJawOpen, geoJawOpen * 0.85), 0, 1)
+        : geoJawOpen;
+
+    const mouth = faceState.mouth;
+    const jawAlpha = smoothFactor(20, dt);
+    if (!mouth.valid) {
+      mouth.center = { x: mCenter.x, y: mCenter.y };
+      mouth.upperLip = { x: upperLip.x, y: upperLip.y };
+      mouth.lowerLip = { x: lowerLip.x, y: lowerLip.y };
+      mouth.leftCorner = { x: leftCorner.x, y: leftCorner.y };
+      mouth.rightCorner = { x: rightCorner.x, y: rightCorner.y };
+      mouth.width = mWidth;
+      mouth.height = mHeight;
+      mouth.jawOpen = rawJawOpen;
+    } else {
+      mouth.center.x = lerp(mouth.center.x, mCenter.x, smoothA);
+      mouth.center.y = lerp(mouth.center.y, mCenter.y, smoothA);
+      mouth.upperLip.x = lerp(mouth.upperLip.x, upperLip.x, smoothA);
+      mouth.upperLip.y = lerp(mouth.upperLip.y, upperLip.y, smoothA);
+      mouth.lowerLip.x = lerp(mouth.lowerLip.x, lowerLip.x, smoothA);
+      mouth.lowerLip.y = lerp(mouth.lowerLip.y, lowerLip.y, smoothA);
+      mouth.leftCorner.x = lerp(mouth.leftCorner.x, leftCorner.x, smoothA);
+      mouth.leftCorner.y = lerp(mouth.leftCorner.y, leftCorner.y, smoothA);
+      mouth.rightCorner.x = lerp(mouth.rightCorner.x, rightCorner.x, smoothA);
+      mouth.rightCorner.y = lerp(mouth.rightCorner.y, rightCorner.y, smoothA);
+      mouth.width = lerp(mouth.width, mWidth, smoothA);
+      mouth.height = lerp(mouth.height, mHeight, smoothA);
+      mouth.jawOpen = lerp(mouth.jawOpen, rawJawOpen, jawAlpha);
+    }
+
+    const jawThreshold = TRACKING_CONFIG.fireBreathJawThreshold || 0.42;
+    mouth.fireBreathActive = mouth.jawOpen > jawThreshold;
+    mouth.valid = true;
   }
 
   faceState.hasFace = true;
@@ -304,6 +438,8 @@ export function getEyeTriggerRadius(interEyeDist, triggerMultiplier = 1.15) {
     tipRadius: interEye * mult * 0.62,
     // Tighter radius for a flat open palm covering directly over an eye socket
     palmRadius: interEye * mult * 0.55,
+    // Tight radius over the nose bridge between eyes for single-hand Dual-Eye trigger
+    bridgeRadius: interEye * mult * 0.48,
     // Vertical band guard: fingertips/palm must sit genuinely near eye height
     maxTipVertical: interEye * 0.85,
     maxPalmVertical: interEye * 0.72,
@@ -312,24 +448,30 @@ export function getEyeTriggerRadius(interEyeDist, triggerMultiplier = 1.15) {
 
 /**
  * Checks whether a hand's index/middle fingertips (8, 12) OR flat palm center
- * are genuinely positioned right in front of either eye socket.
+ * are genuinely positioned right in front of either eye socket or nose bridge.
  *
  * Tightly bounded in both radial distance and vertical eye-band (`y`) so hands
- * held below the face (Water, Rasengan, Odama) NEVER falsely trigger `eye_cover`.
+ * held below the face (Water, Rasengan, Odama, Wind, Lightning, Fist) NEVER
+ * falsely trigger `eye_cover`.
  */
-export function checkHandEyeProximity(points, palmCenter, faceState, triggerMultiplier = 1.15) {
+export function checkHandEyeProximity(
+  points,
+  palmCenter,
+  faceState,
+  triggerMultiplier = 1.15,
+  settings = null
+) {
   if (!faceState || !faceState.hasFace || !points || points.length < 21) return null;
 
-  const { tipRadius, palmRadius, maxTipVertical, maxPalmVertical } = getEyeTriggerRadius(
-    faceState.interEyeDist,
-    triggerMultiplier
-  );
+  const { tipRadius, palmRadius, bridgeRadius, maxTipVertical, maxPalmVertical } =
+    getEyeTriggerRadius(faceState.interEyeDist, triggerMultiplier);
 
   const tip8 = points[8];
   const tip12 = points[12];
   const tipsMid = { x: (tip8.x + tip12.x) * 0.5, y: (tip8.y + tip12.y) * 0.5 };
 
   let best = null;
+  const hitEyes = [];
 
   for (const key of ["right", "left"]) {
     const eye = faceState.eyes[key];
@@ -351,6 +493,7 @@ export function checkHandEyeProximity(points, palmCenter, faceState, triggerMult
 
     if (!tipsClose && !palmClose) continue;
 
+    hitEyes.push(key);
     const minDist = Math.min(
       tip8InBand ? dTip8 : Infinity,
       tip12InBand ? dTip12 : Infinity,
@@ -368,5 +511,99 @@ export function checkHandEyeProximity(points, palmCenter, faceState, triggerMult
     }
   }
 
-  return best;
+  // 3. Check Nose Bridge between eyes for Dual-Eye trigger
+  let bridgeCovered = false;
+  let bridgeTipsClose = false;
+  let bridgePalmClose = false;
+
+  if (faceState.noseBridge && faceState.eyes.right.valid && faceState.eyes.left.valid) {
+    const bridgePt = faceState.noseBridge;
+    const dBridgeMid = dist2D(tipsMid, bridgePt);
+    const dBridgePalm = dist2D(palmCenter, bridgePt);
+
+    bridgeTipsClose =
+      dBridgeMid <= bridgeRadius && Math.abs(tipsMid.y - bridgePt.y) <= maxTipVertical;
+    bridgePalmClose =
+      dBridgePalm <= bridgeRadius && Math.abs(palmCenter.y - bridgePt.y) <= maxPalmVertical;
+
+    if (bridgeTipsClose || bridgePalmClose) {
+      bridgeCovered = true;
+      if (!best) {
+        best = {
+          eyeKey: "right",
+          dist: Math.min(bridgeTipsClose ? dBridgeMid : Infinity, bridgePalmClose ? dBridgePalm : Infinity),
+          tipsClose: bridgeTipsClose,
+          palmClose: bridgePalmClose,
+        };
+      } else {
+        best.tipsClose = best.tipsClose || bridgeTipsClose;
+        best.palmClose = best.palmClose || bridgePalmClose;
+      }
+    }
+  }
+
+  if (!best) return null;
+
+  const dualSettingActive = Boolean(
+    settings && (settings.dualEyeMode || settings.eyeStyle === "dual_split")
+  );
+  const bothCovered = bridgeCovered || hitEyes.length >= 2 || dualSettingActive;
+  const coveredEyes = bothCovered ? ["right", "left"] : hitEyes.length > 0 ? hitEyes : [best.eyeKey];
+
+  return {
+    ...best,
+    coveredEyes,
+    bridgeCovered: bridgeCovered || hitEyes.length >= 2,
+  };
+}
+
+/**
+ * Aggregates confirmed or raw eye-cover states across both hands and applies
+ * Dual-Eye / Nose-Bridge / `dual_split` rules. Updates `faceState.coveredEyes`
+ * and `faceState.bridgeCovered` in place and returns `{ right, left, coveredEyes, bridgeCovered }`.
+ */
+export function resolveCoveredEyes(slots, faceState, settings = null, useStable = true) {
+  let right = false;
+  let left = false;
+  let bridgeCovered = false;
+
+  for (const slot of slots || []) {
+    if (!slot) continue;
+    const isCover = useStable ? slot.stableGesture === "eye_cover" : slot.candidateGesture === "eye_cover";
+    if (!isCover) continue;
+
+    if (slot.bridgeCovered) bridgeCovered = true;
+    if (Array.isArray(slot.coveredEyes) && slot.coveredEyes.length > 0) {
+      if (slot.coveredEyes.includes("right")) right = true;
+      if (slot.coveredEyes.includes("left")) left = true;
+    } else if (slot.targetEyeKey === "right") {
+      right = true;
+    } else if (slot.targetEyeKey === "left") {
+      left = true;
+    }
+  }
+
+  const dualActive = Boolean(
+    settings && (settings.dualEyeMode || settings.eyeStyle === "dual_split")
+  );
+  if (bridgeCovered || ((right || left) && dualActive)) {
+    right = true;
+    left = true;
+  }
+
+  const coveredEyes = [];
+  if (right) coveredEyes.push("right");
+  if (left) coveredEyes.push("left");
+
+  if (faceState) {
+    faceState.coveredEyes = coveredEyes;
+    faceState.bridgeCovered = bridgeCovered || (right && left);
+  }
+
+  return {
+    right,
+    left,
+    coveredEyes,
+    bridgeCovered: bridgeCovered || (right && left),
+  };
 }

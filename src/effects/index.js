@@ -2,37 +2,47 @@
  * Modular Visual Effects (VFX) Registry (`EFFECTS`)
  *
  * Central plug-and-play registry for all elemental and anime effects:
- *   - Per-hand effect factories (`fire`, `water`, `rasengan`) expose `createInstance()` so
- *     Hand 1 and Hand 2 maintain completely isolated particle pools and smoothing state.
- *   - Scene-level singleton modules (`eye`, `steam`) coordinate face/eye channels and two-hand combos.
- *
- * Adding a new custom effect (e.g., 3-finger Lightning or 4-finger Wind):
- *   1. Create `src/effects/lightning.js` exporting `createLightningInstance()`.
- *   2. Call `registerEffect("lightning", createLightningInstance, { label: "Lightning" })`.
- *   3. Map your gesture name in `GESTURE_TO_EFFECT` inside `src/config.js` and `src/gestures.js`.
+ *   - Per-hand effect factories (`fire`, `water`, `rasengan`, `lightning`, `wind`, `fist`)
+ *     expose `createInstance()` so Hand 1 and Hand 2 maintain completely isolated particle
+ *     pools and smoothing state.
+ *   - Scene-level / combo modules (`eye`, `steam`, `combos`, `projectiles`, `fireBreath`)
+ *     coordinate face/eye channels, two-hand elemental fusions, Shadow Clone POOF, swipe-to-launch
+ *     projectiles, and mouth-open Katon Fire Breath.
  */
 
+import { createFusionComboModule } from "./combos.js";
 import { createEyeEffectModule } from "./eye.js";
 import { createFireInstance } from "./fire.js";
+import { createFireBreathModule } from "./fireBreath.js";
+import { createFistInstance } from "./fist.js";
+import { createLightningInstance } from "./lightning.js";
+import { createProjectileSystem } from "./projectiles.js";
 import { createRasenganInstance } from "./rasengan.js";
 import { createSteamComboModule } from "./steam.js";
 import { createWaterInstance } from "./water.js";
+import { createWindInstance } from "./wind.js";
 
 export const EFFECTS = {
   fire: { id: "fire", label: "Fire", createInstance: createFireInstance },
   water: { id: "water", label: "Water", createInstance: createWaterInstance },
   rasengan: { id: "rasengan", label: "Rasengan", createInstance: createRasenganInstance },
+  lightning: { id: "lightning", label: "Lightning", createInstance: createLightningInstance },
+  wind: { id: "wind", label: "Wind", createInstance: createWindInstance },
+  fist: { id: "fist", label: "Chakra Fist", createInstance: createFistInstance },
   eye: createEyeEffectModule(),
   steam: createSteamComboModule(),
+  combos: createFusionComboModule(),
+  projectiles: createProjectileSystem(),
+  fireBreath: createFireBreathModule(),
 };
 
 /**
  * Registers a new visual effect on the shared `EFFECTS` registry.
  *
- * @param {string} name - Unique effect identifier (e.g. `"lightning"` or `"wind"`).
+ * @param {string} name - Unique effect identifier (e.g. `"earth"`).
  * @param {Function|Object} factory - Either a `createInstance()` factory function for per-hand
  *   effects, or a descriptor/module object (e.g. `{ label, createInstance }` or singleton module).
- * @param {Object} [options] - Optional metadata such as `{ label: "Lightning" }`.
+ * @param {Object} [options] - Optional metadata such as `{ label: "Earth" }`.
  * @returns {Object} The registered effect entry stored at `EFFECTS[name]`.
  */
 export function registerEffect(name, factory, options = {}) {
@@ -78,8 +88,14 @@ export function getPerHandEffectIds() {
 
 export {
   createEyeEffectModule,
+  createFireBreathModule,
   createFireInstance,
+  createFistInstance,
+  createFusionComboModule,
+  createLightningInstance,
+  createProjectileSystem,
   createRasenganInstance,
   createSteamComboModule,
   createWaterInstance,
+  createWindInstance,
 };

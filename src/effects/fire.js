@@ -3,23 +3,92 @@
  *
  * How it renders (layered back-to-front using additive "lighter" blending):
  *   1. Soft warm ambient halo centered slightly beyond index fingertip #8 along the 6 -> 8 pointing vector.
- *   2. Rising buoyant flame puffs that shift from white-yellow -> orange -> deep red as they age.
+ *   2. Rising buoyant flame puffs that shift from core -> primary -> deep secondary as they age.
  *   3. Animated licking flame tongues that lean opposite to hand velocity for realistic inertia.
  *   4. Pulsing white-hot inner core + brief ignition flare when the gesture first activates.
  *   5. Fine spark embers with velocity-stretched trails and sinusoidal twinkle.
  *
- * How to tweak:
- *   - Offset above fingertip: adjust `ANCHOR_FORWARD_MULT` and `ANCHOR_LIFT_MULT` below.
- *   - Particle budgets & emission rates: tune `fireMaxFlames`, `fireMaxSparks`, `fireFlameRate`,
- *     `fireSparkRate`, and `fireTongueCount` inside `QUALITY_PRESETS` in `src/config.js`.
+ * Supports optional Chakra Color Themes (`theme` from `CHAKRA_THEMES`) with fast cached
+ * offscreen radial sprites and graceful fallback to Classic fire colors.
  */
 
 import { QUALITY_PRESETS } from "../config.js";
-import { clamp, lerp, randRange, SPRITES } from "../math.js";
+import { clamp, lerp, randRange, SPRITES, createRadialSprite } from "../math.js";
 
 const MAX_DT = 0.05;
 const ANCHOR_FORWARD_MULT = 0.31;
 const ANCHOR_LIFT_MULT = 0.07;
+
+const CLASSIC_FIRE = {
+  core: "255, 252, 232",
+  primary: "255, 168, 38",
+  secondary: "232, 58, 8",
+  glow: "255, 108, 20",
+  sparkHot: "#FFF3B0",
+  sparkCool: "#FF8811",
+};
+
+const themedSpriteCache = new Map();
+
+function resolveFireTheme(theme) {
+  if (!theme || theme.id === "classic" || !theme.fire) {
+    return { isClassic: true, pal: CLASSIC_FIRE, sprites: SPRITES };
+  }
+  const f = theme.fire;
+  const pal = {
+    core: f.coreRgb || CLASSIC_FIRE.core,
+    primary: f.primaryRgb || CLASSIC_FIRE.primary,
+    secondary: f.secondaryRgb || CLASSIC_FIRE.secondary,
+    glow: f.glowRgb || f.primaryRgb || CLASSIC_FIRE.glow,
+    sparkHot: f.core || CLASSIC_FIRE.sparkHot,
+    sparkCool: f.primary || CLASSIC_FIRE.sparkCool,
+  };
+  const key = `${pal.core}|${pal.primary}|${pal.secondary}|${pal.glow}`;
+  let sprites = themedSpriteCache.get(key);
+  if (!sprites) {
+    if (themedSpriteCache.size > 10) themedSpriteCache.clear();
+    sprites = {
+      fireAmbient: createRadialSprite(128, [
+        [0.0, `rgba(${pal.primary}, 0.56)`],
+        [0.32, `rgba(${pal.glow}, 0.28)`],
+        [0.68, `rgba(${pal.secondary}, 0.09)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+      fireCore: createRadialSprite(96, [
+        [0.0, "rgba(255, 255, 255, 1.0)"],
+        [0.28, `rgba(${pal.core}, 0.96)`],
+        [0.58, `rgba(${pal.primary}, 0.58)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+      flameYellow: createRadialSprite(64, [
+        [0.0, `rgba(${pal.core}, 0.95)`],
+        [0.38, `rgba(${pal.primary}, 0.74)`],
+        [0.75, `rgba(${pal.glow}, 0.24)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+      flameOrange: createRadialSprite(64, [
+        [0.0, `rgba(${pal.primary}, 0.86)`],
+        [0.42, `rgba(${pal.glow}, 0.62)`],
+        [0.78, `rgba(${pal.secondary}, 0.2)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+      flameRed: createRadialSprite(64, [
+        [0.0, `rgba(${pal.secondary}, 0.74)`],
+        [0.48, `rgba(${pal.secondary}, 0.42)`],
+        [0.82, `rgba(${pal.secondary}, 0.12)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+      spark: createRadialSprite(32, [
+        [0.0, "rgba(255, 255, 255, 1.0)"],
+        [0.35, `rgba(${pal.core}, 0.88)`],
+        [0.75, `rgba(${pal.primary}, 0.28)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+    };
+    themedSpriteCache.set(key, sprites);
+  }
+  return { isClassic: false, pal, sprites };
+}
 
 export function createFireInstance() {
   const flames = [];
@@ -233,10 +302,11 @@ export function createFireInstance() {
       }
     },
 
-    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium) {
+    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null) {
       if (!lastAnchor.valid && flames.length === 0 && sparks.length === 0) return;
 
       const q = quality || QUALITY_PRESETS.medium;
+      const { pal, sprites } = resolveFireTheme(theme);
       const scale = lastScale;
       const ax = lastAnchor.x;
       const ay = lastAnchor.y;
@@ -250,13 +320,13 @@ export function createFireInstance() {
       ctx.globalCompositeOperation = "lighter";
 
       // 1. Soft warm ambient glow
-      if (intensity > 0.01 && lastAnchor.valid) {
+      if (intensity > 0.01 && lastAnchor.valid && sprites.fireAmbient) {
         const glowR = 110 * scale * pulse * (0.65 + 0.35 * intensity);
         ctx.globalAlpha = clamp(intensity * (0.72 + flareBoost * 0.35), 0, 1);
-        ctx.drawImage(SPRITES.fireAmbient, ax - glowR, ay - glowR * 1.08, glowR * 2, glowR * 2);
+        ctx.drawImage(sprites.fireAmbient, ax - glowR, ay - glowR * 1.08, glowR * 2, glowR * 2);
       }
 
-      // 2. Rising flame particles (yellow -> orange -> deep red -> ember)
+      // 2. Rising flame particles (core -> primary -> deep secondary)
       for (let i = 0; i < flames.length; i++) {
         const p = flames[i];
         const t = p.age / p.life;
@@ -265,13 +335,14 @@ export function createFireInstance() {
         const r = p.size * sizeScale;
         const alpha = t < 0.15 ? t / 0.15 : Math.pow(1 - (t - 0.15) / 0.85, 1.35);
         const sprite =
-          t < 0.28 ? SPRITES.flameYellow : t < 0.62 ? SPRITES.flameOrange : SPRITES.flameRed;
+          t < 0.28 ? sprites.flameYellow : t < 0.62 ? sprites.flameOrange : sprites.flameRed;
+        if (!sprite) continue;
 
         ctx.globalAlpha = clamp(alpha * 0.85, 0, 1);
         ctx.drawImage(sprite, p.x - r, p.y - r * 1.15, r * 2, r * 2.25);
       }
 
-      // 3. Licking flame tongues & bright white-yellow pulsing core
+      // 3. Licking flame tongues & bright pulsing core
       if (intensity > 0.01 && lastAnchor.valid) {
         const tiltX = clamp(-smoothVel.x * 0.055, -36 * scale, 36 * scale);
         const baseR = 23 * scale * intensity * pulse;
@@ -285,11 +356,11 @@ export function createFireInstance() {
           const spreadW = baseR * (0.92 - i * 0.08);
 
           const grad = ctx.createLinearGradient(ax, ay + baseR * 0.72, ax + sway, ay - tipHeight);
-          grad.addColorStop(0.0, "rgba(255, 132, 24, 0)");
-          grad.addColorStop(0.18, "rgba(255, 252, 224, 0.86)");
-          grad.addColorStop(0.45, "rgba(255, 192, 48, 0.70)");
-          grad.addColorStop(0.76, "rgba(255, 76, 8, 0.40)");
-          grad.addColorStop(1.0, "rgba(180, 18, 0, 0)");
+          grad.addColorStop(0.0, `rgba(${pal.glow}, 0)`);
+          grad.addColorStop(0.18, `rgba(${pal.core}, 0.86)`);
+          grad.addColorStop(0.45, `rgba(${pal.primary}, 0.70)`);
+          grad.addColorStop(0.76, `rgba(${pal.secondary}, 0.42)`);
+          grad.addColorStop(1.0, `rgba(${pal.secondary}, 0)`);
 
           ctx.globalAlpha = clamp(intensity * 0.78, 0, 1);
           ctx.fillStyle = grad;
@@ -312,14 +383,16 @@ export function createFireInstance() {
           ctx.fill();
         }
 
-        const coreR = 28 * scale * intensity * pulse;
-        ctx.globalAlpha = clamp(intensity * (0.95 + flareBoost * 0.25), 0, 1);
-        ctx.drawImage(SPRITES.fireCore, ax - coreR, ay - coreR * 0.96, coreR * 2, coreR * 2);
+        if (sprites.fireCore) {
+          const coreR = 28 * scale * intensity * pulse;
+          ctx.globalAlpha = clamp(intensity * (0.95 + flareBoost * 0.25), 0, 1);
+          ctx.drawImage(sprites.fireCore, ax - coreR, ay - coreR * 0.96, coreR * 2, coreR * 2);
 
-        if (flareBoost > 0.05) {
-          const flashR = coreR * (1.5 + (1 - flareBoost) * 1.4);
-          ctx.globalAlpha = flareBoost * 0.55;
-          ctx.drawImage(SPRITES.fireCore, ax - flashR, ay - flashR, flashR * 2, flashR * 2);
+          if (flareBoost > 0.05) {
+            const flashR = coreR * (1.5 + (1 - flareBoost) * 1.4);
+            ctx.globalAlpha = flareBoost * 0.55;
+            ctx.drawImage(sprites.fireCore, ax - flashR, ay - flashR, flashR * 2, flashR * 2);
+          }
         }
       }
 
@@ -334,7 +407,7 @@ export function createFireInstance() {
         const segLen = Math.hypot(s.x - s.px, s.y - s.py);
         if (segLen > 1.5) {
           ctx.globalAlpha = clamp(alpha * 0.75, 0, 1);
-          ctx.strokeStyle = t < 0.45 ? "#FFF3B0" : "#FF8811";
+          ctx.strokeStyle = t < 0.45 ? pal.sparkHot : pal.sparkCool;
           ctx.lineWidth = Math.max(1.1, r * 0.42);
           ctx.lineCap = "round";
           ctx.beginPath();
@@ -343,8 +416,10 @@ export function createFireInstance() {
           ctx.stroke();
         }
 
-        ctx.globalAlpha = clamp(alpha, 0, 1);
-        ctx.drawImage(SPRITES.spark, s.x - r, s.y - r, r * 2, r * 2);
+        if (sprites.spark) {
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.drawImage(sprites.spark, s.x - r, s.y - r, r * 2, r * 2);
+        }
       }
 
       ctx.restore();

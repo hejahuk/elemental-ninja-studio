@@ -2,26 +2,64 @@
  * Water Stream & Orb Visual Effect (2-Finger Gesture — Between Index #8 & Middle #12)
  *
  * How it renders:
- *   1. Soft screen-blended aqua mist halos around the midpoint and both fingertips.
- *   2. Dynamic liquid body rotated along the #8 <-> #12 axis:
- *      - When fingertips are close (`spreadRatio < 0.36`): wobbling liquid orb with inner swirl & glossy glint.
- *      - When fingertips spread apart: 3 layered wavy tapering water ribbons (deep blue outer, cyan mid,
- *        screen-lit inner core) with fingertip bulbs and traveling specular highlight glints.
+ *   1. Soft screen-blended mist halos around the midpoint and both fingertips.
+ *   2. Dynamic liquid body rotated along the #8 <-> #12 axis (orb when close, 3-layer wavy bridge when spread).
  *   3. Orbiting water beads that circle the orb or flow back-and-forth along the liquid bridge.
- *   4. Gravity-driven falling droplets + splash bursts triggered on activation, deactivation, or rapid finger spread.
+ *   4. Gravity-driven falling droplets + splash bursts on activation, deactivation, or rapid finger spread.
  *
- * How to tweak:
- *   - Orb-to-bridge threshold: adjust `ORB_SPREAD_THRESHOLD` (default `0.36`).
- *   - Splash sensitivity: adjust `SPLASH_VELOCITY_THRESHOLD` (pixels/sec at 1x scale).
- *   - Resolution & particle caps: tune `waterSegments`, `waterOrbitalCount`, `waterMaxDrops` in `src/config.js`.
+ * Supports optional Chakra Color Themes (`theme` from `CHAKRA_THEMES`) and exposes `getBridge()`
+ * for mid-air Fireball + Water Steam Explosion collision checks.
  */
 
 import { QUALITY_PRESETS } from "../config.js";
-import { clamp, dist2D, lerp, randRange, SPRITES } from "../math.js";
+import { clamp, dist2D, lerp, randRange, SPRITES, createRadialSprite } from "../math.js";
 
 const MAX_DT = 0.05;
 const ORB_SPREAD_THRESHOLD = 0.36;
 const SPLASH_VELOCITY_THRESHOLD = 340;
+
+const CLASSIC_WATER = {
+  core: "240, 253, 255",
+  primary: "56, 225, 255",
+  secondary: "8, 102, 206",
+  glow: "14, 165, 233",
+};
+
+const themedSpriteCache = new Map();
+
+function resolveWaterTheme(theme) {
+  if (!theme || theme.id === "classic" || !theme.water) {
+    return { pal: CLASSIC_WATER, sprites: SPRITES };
+  }
+  const w = theme.water;
+  const pal = {
+    core: w.coreRgb || CLASSIC_WATER.core,
+    primary: w.primaryRgb || CLASSIC_WATER.primary,
+    secondary: w.secondaryRgb || CLASSIC_WATER.secondary,
+    glow: w.glowRgb || w.primaryRgb || CLASSIC_WATER.glow,
+  };
+  const key = `${pal.core}|${pal.primary}|${pal.secondary}|${pal.glow}`;
+  let sprites = themedSpriteCache.get(key);
+  if (!sprites) {
+    if (themedSpriteCache.size > 10) themedSpriteCache.clear();
+    sprites = {
+      waterMist: createRadialSprite(128, [
+        [0.0, `rgba(${pal.primary}, 0.48)`],
+        [0.38, `rgba(${pal.glow}, 0.24)`],
+        [0.72, `rgba(${pal.secondary}, 0.08)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+      waterGlowDot: createRadialSprite(32, [
+        [0.0, `rgba(${pal.core}, 0.96)`],
+        [0.35, `rgba(${pal.primary}, 0.7)`],
+        [0.75, `rgba(${pal.glow}, 0.22)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+    };
+    themedSpriteCache.set(key, sprites);
+  }
+  return { pal, sprites };
+}
 
 export function createWaterInstance() {
   const orbitals = [];
@@ -83,7 +121,6 @@ export function createWaterInstance() {
     }
   }
 
-  // Smooth closed quadratic curve through control points (for organic liquid silhouettes).
   function traceSmoothClosedLoop(ctx, pts) {
     const n = pts.length;
     if (n < 3) return;
@@ -99,7 +136,6 @@ export function createWaterInstance() {
     ctx.closePath();
   }
 
-  // Smooth open quadratic curve (for glossy specular highlight ribbons).
   function traceSmoothOpenCurve(ctx, pts) {
     if (pts.length < 2) return;
     ctx.beginPath();
@@ -121,6 +157,18 @@ export function createWaterInstance() {
       return hasAnchors
         ? { x: (pA.x + pB.x) * 0.5, y: (pA.y + pB.y) * 0.5, scale: lastScale }
         : null;
+    },
+
+    /** Returns active water bridge segment endpoints for mid-air projectile collision checks. */
+    getBridge() {
+      if (!hasAnchors) return null;
+      return {
+        pA: { x: pA.x, y: pA.y },
+        pB: { x: pB.x, y: pB.y },
+        x: (pA.x + pB.x) * 0.5,
+        y: (pA.y + pB.y) * 0.5,
+        scale: lastScale,
+      };
     },
 
     reset() {
@@ -234,10 +282,11 @@ export function createWaterInstance() {
       }
     },
 
-    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium) {
+    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null) {
       if (!hasAnchors && drops.length === 0) return;
 
       const q = quality || QUALITY_PRESETS.medium;
+      const { pal, sprites } = resolveWaterTheme(theme);
       const scale = lastScale;
       const midX = (pA.x + pB.x) * 0.5;
       const midY = (pA.y + pB.y) * 0.5;
@@ -248,18 +297,20 @@ export function createWaterInstance() {
       ctx.save();
 
       if (hasAnchors && intensity > 0.01) {
-        // 1. Soft aqua outer mist glow at midpoint and both fingertips
-        ctx.save();
-        ctx.globalCompositeOperation = "screen";
-        ctx.globalAlpha = clamp(intensity * 0.82, 0, 1);
-        const mistR = (52 + Math.min(d * 0.42, 70 * scale)) * scale;
-        ctx.drawImage(SPRITES.waterMist, midX - mistR, midY - mistR, mistR * 2, mistR * 2);
+        // 1. Soft outer mist glow at midpoint and both fingertips
+        if (sprites.waterMist) {
+          ctx.save();
+          ctx.globalCompositeOperation = "screen";
+          ctx.globalAlpha = clamp(intensity * 0.82, 0, 1);
+          const mistR = (52 + Math.min(d * 0.42, 70 * scale)) * scale;
+          ctx.drawImage(sprites.waterMist, midX - mistR, midY - mistR, mistR * 2, mistR * 2);
 
-        const tipMistR = 34 * scale;
-        ctx.globalAlpha = clamp(intensity * 0.55, 0, 1);
-        ctx.drawImage(SPRITES.waterMist, pA.x - tipMistR, pA.y - tipMistR, tipMistR * 2, tipMistR * 2);
-        ctx.drawImage(SPRITES.waterMist, pB.x - tipMistR, pB.y - tipMistR, tipMistR * 2, tipMistR * 2);
-        ctx.restore();
+          const tipMistR = 34 * scale;
+          ctx.globalAlpha = clamp(intensity * 0.55, 0, 1);
+          ctx.drawImage(sprites.waterMist, pA.x - tipMistR, pA.y - tipMistR, tipMistR * 2, tipMistR * 2);
+          ctx.drawImage(sprites.waterMist, pB.x - tipMistR, pB.y - tipMistR, tipMistR * 2, tipMistR * 2);
+          ctx.restore();
+        }
 
         // 2. Local coordinate frame centered between fingertips #8 and #12
         ctx.save();
@@ -286,17 +337,17 @@ export function createWaterInstance() {
             0,
             orbR * 1.15
           );
-          orbGrad.addColorStop(0.0, "rgba(186, 250, 255, 0.92)");
-          orbGrad.addColorStop(0.38, "rgba(18, 198, 240, 0.78)");
-          orbGrad.addColorStop(0.78, "rgba(8, 102, 206, 0.72)");
-          orbGrad.addColorStop(1.0, "rgba(4, 52, 140, 0.42)");
+          orbGrad.addColorStop(0.0, `rgba(${pal.core}, 0.92)`);
+          orbGrad.addColorStop(0.38, `rgba(${pal.primary}, 0.78)`);
+          orbGrad.addColorStop(0.78, `rgba(${pal.secondary}, 0.72)`);
+          orbGrad.addColorStop(1.0, `rgba(${pal.secondary}, 0.42)`);
           traceSmoothClosedLoop(ctx, orbPts);
           ctx.fillStyle = orbGrad;
           ctx.fill();
 
           ctx.save();
           ctx.globalCompositeOperation = "lighter";
-          ctx.strokeStyle = "rgba(110, 246, 255, 0.52)";
+          ctx.strokeStyle = `rgba(${pal.primary}, 0.55)`;
           ctx.lineWidth = 3.2 * scale;
           ctx.lineCap = "round";
           ctx.beginPath();
@@ -304,7 +355,6 @@ export function createWaterInstance() {
           ctx.stroke();
           ctx.restore();
 
-          // Glossy specular crescent & pinpoint highlight
           ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
           ctx.lineWidth = 2.6 * scale;
           ctx.lineCap = "round";
@@ -366,18 +416,18 @@ export function createWaterInstance() {
 
           const outerRibbon = buildRibbon(1.14, 0.0, 1.0);
           const deepGrad = ctx.createLinearGradient(0, -baseThick * 1.4, 0, baseThick * 1.4);
-          deepGrad.addColorStop(0.0, "rgba(12, 132, 232, 0.64)");
-          deepGrad.addColorStop(0.5, "rgba(7, 84, 186, 0.72)");
-          deepGrad.addColorStop(1.0, "rgba(4, 48, 132, 0.54)");
+          deepGrad.addColorStop(0.0, `rgba(${pal.glow}, 0.66)`);
+          deepGrad.addColorStop(0.5, `rgba(${pal.secondary}, 0.74)`);
+          deepGrad.addColorStop(1.0, `rgba(${pal.secondary}, 0.54)`);
           traceSmoothClosedLoop(ctx, outerRibbon.loop);
           ctx.fillStyle = deepGrad;
           ctx.fill();
 
           const midRibbon = buildRibbon(0.84, 0.9, 1.15);
           const cyanGrad = ctx.createLinearGradient(-halfD, -baseThick, halfD, baseThick);
-          cyanGrad.addColorStop(0.0, "rgba(56, 226, 255, 0.76)");
-          cyanGrad.addColorStop(0.5, "rgba(14, 186, 234, 0.68)");
-          cyanGrad.addColorStop(1.0, "rgba(56, 226, 255, 0.76)");
+          cyanGrad.addColorStop(0.0, `rgba(${pal.primary}, 0.78)`);
+          cyanGrad.addColorStop(0.5, `rgba(${pal.glow}, 0.7)`);
+          cyanGrad.addColorStop(1.0, `rgba(${pal.primary}, 0.78)`);
           traceSmoothClosedLoop(ctx, midRibbon.loop);
           ctx.fillStyle = cyanGrad;
           ctx.fill();
@@ -386,7 +436,7 @@ export function createWaterInstance() {
           ctx.globalCompositeOperation = "screen";
           const coreRibbon = buildRibbon(0.46, 2.1, 0.9);
           traceSmoothClosedLoop(ctx, coreRibbon.loop);
-          ctx.fillStyle = "rgba(130, 250, 255, 0.56)";
+          ctx.fillStyle = `rgba(${pal.core}, 0.56)`;
           ctx.fill();
           ctx.restore();
 
@@ -401,9 +451,9 @@ export function createWaterInstance() {
               0,
               bulbR
             );
-            bulbGrad.addColorStop(0.0, "rgba(220, 254, 255, 0.9)");
-            bulbGrad.addColorStop(0.45, "rgba(34, 211, 238, 0.76)");
-            bulbGrad.addColorStop(1.0, "rgba(8, 102, 206, 0.15)");
+            bulbGrad.addColorStop(0.0, `rgba(${pal.core}, 0.9)`);
+            bulbGrad.addColorStop(0.45, `rgba(${pal.primary}, 0.76)`);
+            bulbGrad.addColorStop(1.0, `rgba(${pal.secondary}, 0.16)`);
             ctx.fillStyle = bulbGrad;
             ctx.beginPath();
             ctx.arc(endX, 0, bulbR, 0, Math.PI * 2);
@@ -420,7 +470,7 @@ export function createWaterInstance() {
           ctx.lineCap = "round";
           ctx.lineJoin = "round";
           traceSmoothOpenCurve(ctx, specMain);
-          ctx.strokeStyle = "rgba(186, 250, 255, 0.55)";
+          ctx.strokeStyle = `rgba(${pal.core}, 0.55)`;
           ctx.lineWidth = Math.max(2.6, 4.2 * scale * waistPinch);
           ctx.stroke();
 
@@ -458,13 +508,15 @@ export function createWaterInstance() {
             oy = lane + Math.sin(o.u * 7.5 - time * 5.8 + o.orbitPhase) * 8 * scale * env;
           }
           const r = o.size * scale * (0.65 + 0.35 * intensity);
-          ctx.save();
-          ctx.globalCompositeOperation = "lighter";
-          ctx.globalAlpha = clamp(intensity * 0.72, 0, 1);
-          ctx.drawImage(SPRITES.waterGlowDot, ox - r * 2.2, oy - r * 2.2, r * 4.4, r * 4.4);
-          ctx.restore();
+          if (sprites.waterGlowDot) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.globalAlpha = clamp(intensity * 0.72, 0, 1);
+            ctx.drawImage(sprites.waterGlowDot, ox - r * 2.2, oy - r * 2.2, r * 4.4, r * 4.4);
+            ctx.restore();
+          }
 
-          ctx.fillStyle = "rgba(56, 228, 255, 0.85)";
+          ctx.fillStyle = `rgba(${pal.primary}, 0.85)`;
           ctx.beginPath();
           ctx.arc(ox, oy, r, 0, Math.PI * 2);
           ctx.fill();
@@ -491,7 +543,7 @@ export function createWaterInstance() {
         ctx.translate(dr.x, dr.y);
         ctx.rotate(velAngle);
         ctx.globalAlpha = clamp(alpha * 0.9, 0, 1);
-        ctx.fillStyle = dr.isSplash ? "rgba(96, 238, 255, 0.88)" : "rgba(26, 198, 240, 0.84)";
+        ctx.fillStyle = dr.isSplash ? `rgba(${pal.primary}, 0.88)` : `rgba(${pal.glow}, 0.84)`;
         ctx.beginPath();
         ctx.ellipse(0, 0, r * stretch, r * 0.84, 0, 0, Math.PI * 2);
         ctx.fill();

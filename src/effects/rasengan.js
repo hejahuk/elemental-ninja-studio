@@ -5,26 +5,67 @@
  *   1. Anchors above the cupped palm center offset along the 3D palm normal (+ slight fingertip lift).
  *      When two hands merge into Odama Rasengan (`comboState.odamaTarget > 0`), smoothly expands up to ~1.8x
  *      and pulls toward the midpoint between both palms.
- *   2. Deep cyan-blue ambient chakra aura (`SPRITES.rasenganAura`).
+ *   2. Deep ambient chakra aura.
  *   3. BACK-HALF of mathematically tilted 3D elliptical orbital chakra ribbons (behind the sphere).
- *   4. Translucent cyan chakra shell + rotating inward spiral lines.
- *   5. Intense white-blue incandescent core (`SPRITES.rasenganCore`).
+ *   4. Translucent chakra shell + rotating inward spiral lines.
+ *   5. Intense white-hot incandescent core.
  *   6. FRONT-HALF of tilted 3D orbital chakra ribbons wrapping in front of the core with white highlights.
  *   7. Outer glowing rim, thin orbiting wind-sparks, and outward scatter streaks on fast movement or release.
  *
- * How to tweak:
- *   - Base sphere radius: adjust `BASE_RADIUS_PX` (default `46` at 1x palm scale).
- *   - Odama expansion factor: adjust `ODAMA_SCALE_BOOST` (default `0.78`, yielding up to 1.78x size).
- *   - Ribbon/spark counts: tune `rasenganArcs`, `rasenganSparks`, `rasenganSwirls` in `src/config.js`.
+ * Supports optional Chakra Color Themes (`theme` from `CHAKRA_THEMES`) with cached themed sprites.
  */
 
 import { QUALITY_PRESETS } from "../config.js";
-import { clamp, lerp, randRange, SPRITES } from "../math.js";
+import { clamp, lerp, randRange, SPRITES, createRadialSprite } from "../math.js";
 
 const MAX_DT = 0.05;
 const MAX_SCATTER_STREAKS = 48;
 const BASE_RADIUS_PX = 46;
 const ODAMA_SCALE_BOOST = 0.78;
+
+const CLASSIC_RASENGAN = {
+  core: "255, 255, 255",
+  primary: "104, 224, 255",
+  secondary: "14, 152, 245",
+  glow: "56, 205, 255",
+};
+
+const themedSpriteCache = new Map();
+
+function resolveRasenganTheme(theme) {
+  if (!theme || theme.id === "classic" || !theme.rasengan) {
+    return { pal: CLASSIC_RASENGAN, sprites: SPRITES };
+  }
+  const r = theme.rasengan;
+  const pal = {
+    core: r.coreRgb || CLASSIC_RASENGAN.core,
+    primary: r.primaryRgb || CLASSIC_RASENGAN.primary,
+    secondary: r.secondaryRgb || CLASSIC_RASENGAN.secondary,
+    glow: r.glowRgb || r.primaryRgb || CLASSIC_RASENGAN.glow,
+  };
+  const key = `${pal.core}|${pal.primary}|${pal.secondary}|${pal.glow}`;
+  let sprites = themedSpriteCache.get(key);
+  if (!sprites) {
+    if (themedSpriteCache.size > 10) themedSpriteCache.clear();
+    sprites = {
+      rasenganAura: createRadialSprite(128, [
+        [0.0, `rgba(${pal.core}, 0.94)`],
+        [0.24, `rgba(${pal.primary}, 0.68)`],
+        [0.54, `rgba(${pal.secondary}, 0.34)`],
+        [0.82, `rgba(${pal.secondary}, 0.11)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+      rasenganCore: createRadialSprite(96, [
+        [0.0, "rgba(255, 255, 255, 1.0)"],
+        [0.34, `rgba(${pal.core}, 0.96)`],
+        [0.64, `rgba(${pal.glow}, 0.56)`],
+        [1.0, `rgba(${pal.secondary}, 0)`],
+      ]),
+    };
+    themedSpriteCache.set(key, sprites);
+  }
+  return { pal, sprites };
+}
 
 export function createRasenganInstance() {
   const arcs = [];
@@ -43,7 +84,7 @@ export function createRasenganInstance() {
       const i = arcs.length;
       arcs.push({
         tiltAngle: (i / Math.max(1, cap)) * Math.PI + randRange(-0.22, 0.22),
-        eccentricity: randRange(0.26, 0.62), // 3D tilt foreshortening of the orbital ellipse
+        eccentricity: randRange(0.26, 0.62),
         radiusMult: randRange(0.76, 1.06),
         phase: randRange(0, Math.PI * 2),
         speed: randRange(6.2, 11.8) * (i % 2 === 0 ? 1 : -1),
@@ -70,7 +111,6 @@ export function createRasenganInstance() {
     if (sparks.length > cap) sparks.length = cap;
   }
 
-  // Offset out of the hollow palm cup along the palm normal + slight lift toward middle fingertip (#12).
   function computeAnchor(slot) {
     if (!slot || !slot.active || !slot.points) {
       return anchor.valid ? { x: anchor.x, y: anchor.y } : null;
@@ -112,9 +152,7 @@ export function createRasenganInstance() {
     }
   }
 
-  // Paint either the back half (sin(theta) <= 0.05) or front half (sin(theta) >= -0.05)
-  // so ribbons wrap realistically behind and in front of the bright sphere core.
-  function drawOrbitalArcHalf(ctx, cx, cy, baseR, arc, time, spinMult, isFront, intensity, scale) {
+  function drawOrbitalArcHalf(ctx, cx, cy, baseR, arc, time, spinMult, isFront, intensity, scale, pal) {
     const rx = baseR * arc.radiusMult;
     const ry = rx * arc.eccentricity;
     const startA = arc.phase + time * arc.speed * spinMult;
@@ -150,9 +188,9 @@ export function createRasenganInstance() {
     const alpha = (isFront ? 0.88 : 0.42) * intensity;
     ctx.strokeStyle = isFront
       ? arc.hueShift > 0.45
-        ? `rgba(210, 250, 255, ${alpha})`
-        : `rgba(88, 224, 255, ${alpha})`
-      : `rgba(20, 152, 238, ${alpha})`;
+        ? `rgba(${pal.core}, ${alpha})`
+        : `rgba(${pal.primary}, ${alpha})`
+      : `rgba(${pal.secondary}, ${alpha})`;
     ctx.lineWidth = arc.width * scale * (isFront ? 1.25 : 0.9) * (1 + odamaLevel * 0.35);
     ctx.stroke();
 
@@ -250,7 +288,6 @@ export function createRasenganInstance() {
         sparks[i].angle += sparks[i].speed * spinBoost * dt;
       }
 
-      // Emit extra outward wind streaks during fast swings or Odama Rasengan expansion
       if (isActive && intensity > 0.35 && (speed > 280 * lastScale || odamaLevel > 0.45)) {
         if (Math.random() < 0.35 + odamaLevel * 0.45) {
           spawnWindScatter(1, lastScale * (1 + odamaLevel * 0.5), scatterCap);
@@ -271,10 +308,11 @@ export function createRasenganInstance() {
       }
     },
 
-    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium) {
+    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null) {
       if (!anchor.valid && scatterStreaks.length === 0) return;
 
       const q = quality || QUALITY_PRESETS.medium;
+      const { pal, sprites } = resolveRasenganTheme(theme);
       const scale = lastScale;
       const ax = anchor.x;
       const ay = anchor.y;
@@ -291,17 +329,19 @@ export function createRasenganInstance() {
       ctx.globalCompositeOperation = "lighter";
 
       if (intensity > 0.01 && anchor.valid) {
-        // 1. Deep cyan-blue ambient chakra aura
-        const auraR = baseR * (2.35 + odamaLevel * 0.42);
-        ctx.globalAlpha = clamp(intensity * (0.72 + odamaLevel * 0.25), 0, 1);
-        ctx.drawImage(SPRITES.rasenganAura, ax - auraR, ay - auraR, auraR * 2, auraR * 2);
+        // 1. Ambient chakra aura
+        if (sprites.rasenganAura) {
+          const auraR = baseR * (2.35 + odamaLevel * 0.42);
+          ctx.globalAlpha = clamp(intensity * (0.72 + odamaLevel * 0.25), 0, 1);
+          ctx.drawImage(sprites.rasenganAura, ax - auraR, ay - auraR, auraR * 2, auraR * 2);
+        }
 
         // 2. BACK-HALF of tilted 3D orbital chakra arcs
         for (let i = 0; i < arcs.length; i++) {
-          drawOrbitalArcHalf(ctx, ax, ay, baseR, arcs[i], time, spinMult, false, intensity, scale);
+          drawOrbitalArcHalf(ctx, ax, ay, baseR, arcs[i], time, spinMult, false, intensity, scale, pal);
         }
 
-        // 3. Translucent swirling cyan sphere shell
+        // 3. Translucent swirling sphere shell
         const sphereGrad = ctx.createRadialGradient(
           ax - baseR * 0.18,
           ay - baseR * 0.18,
@@ -311,10 +351,10 @@ export function createRasenganInstance() {
           baseR
         );
         sphereGrad.addColorStop(0.0, "rgba(255, 255, 255, 0.95)");
-        sphereGrad.addColorStop(0.32, "rgba(182, 246, 255, 0.82)");
-        sphereGrad.addColorStop(0.68, "rgba(38, 186, 255, 0.46)");
-        sphereGrad.addColorStop(0.92, "rgba(14, 116, 240, 0.28)");
-        sphereGrad.addColorStop(1.0, "rgba(10, 68, 195, 0)");
+        sphereGrad.addColorStop(0.32, `rgba(${pal.core}, 0.82)`);
+        sphereGrad.addColorStop(0.68, `rgba(${pal.glow}, 0.48)`);
+        sphereGrad.addColorStop(0.92, `rgba(${pal.secondary}, 0.28)`);
+        sphereGrad.addColorStop(1.0, `rgba(${pal.secondary}, 0)`);
 
         ctx.globalAlpha = clamp(intensity * 0.92, 0, 1);
         ctx.fillStyle = sphereGrad;
@@ -340,24 +380,26 @@ export function createRasenganInstance() {
             if (k === 0) ctx.moveTo(px, py);
             else ctx.lineTo(px, py);
           }
-          ctx.strokeStyle = `rgba(175, 244, 255, ${0.42 * intensity})`;
+          ctx.strokeStyle = `rgba(${pal.primary}, ${0.46 * intensity})`;
           ctx.lineWidth = (1.8 + odamaLevel * 0.9) * scale;
           ctx.stroke();
         }
         ctx.restore();
 
-        // 4. Intense incandescent white-blue pulsing core
-        const coreR = baseR * (0.64 + odamaLevel * 0.14);
-        ctx.globalAlpha = clamp(intensity * (0.98 + odamaLevel * 0.2), 0, 1);
-        ctx.drawImage(SPRITES.rasenganCore, ax - coreR, ay - coreR, coreR * 2, coreR * 2);
+        // 4. Intense incandescent pulsing core
+        if (sprites.rasenganCore) {
+          const coreR = baseR * (0.64 + odamaLevel * 0.14);
+          ctx.globalAlpha = clamp(intensity * (0.98 + odamaLevel * 0.2), 0, 1);
+          ctx.drawImage(sprites.rasenganCore, ax - coreR, ay - coreR, coreR * 2, coreR * 2);
+        }
 
         // 5. FRONT-HALF of tilted 3D orbital chakra arcs wrapping in front of core
         for (let i = 0; i < arcs.length; i++) {
-          drawOrbitalArcHalf(ctx, ax, ay, baseR, arcs[i], time, spinMult, true, intensity, scale);
+          drawOrbitalArcHalf(ctx, ax, ay, baseR, arcs[i], time, spinMult, true, intensity, scale, pal);
         }
 
         // Crisp glowing outer energy rim
-        ctx.strokeStyle = `rgba(186, 246, 255, ${0.48 * intensity})`;
+        ctx.strokeStyle = `rgba(${pal.primary}, ${0.52 * intensity})`;
         ctx.lineWidth = (1.6 + odamaLevel * 1.1) * scale;
         ctx.beginPath();
         ctx.arc(ax, ay, baseR * 0.97, 0, Math.PI * 2);
@@ -377,7 +419,7 @@ export function createRasenganInstance() {
           const ty = Math.cos(sp.angle) * (0.72 + Math.cos(sp.tilt) * 0.28);
           const segLen = sp.length * scale * (0.75 + odamaLevel * 0.65);
 
-          ctx.strokeStyle = `rgba(220, 252, 255, ${sp.alpha * intensity * 0.85})`;
+          ctx.strokeStyle = `rgba(${pal.core}, ${sp.alpha * intensity * 0.85})`;
           ctx.lineWidth = Math.max(1.1, 1.5 * scale);
           ctx.beginPath();
           ctx.moveTo(x1, y1);
@@ -395,7 +437,7 @@ export function createRasenganInstance() {
         const spd = Math.hypot(st.vx, st.vy) || 1;
         const dx = (st.vx / spd) * st.len;
         const dy = (st.vy / spd) * st.len;
-        ctx.strokeStyle = `rgba(186, 246, 255, ${alpha * 0.88})`;
+        ctx.strokeStyle = `rgba(${pal.primary}, ${alpha * 0.88})`;
         ctx.lineWidth = Math.max(1.2, 2.0 * scale * (1 - t * 0.4));
         ctx.beginPath();
         ctx.moveTo(st.x, st.y);

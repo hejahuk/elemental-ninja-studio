@@ -11,8 +11,18 @@
 import { STORAGE_KEY } from "./config.js";
 
 const VALID_QUALITIES = new Set(["low", "medium", "high"]);
-const VALID_EYE_STYLES = new Set(["mangekyo", "sharingan", "rinnegan"]);
+const VALID_EYE_STYLES = new Set([
+  "mangekyo",
+  "sharingan",
+  "rinnegan",
+  "byakugan",
+  "sage",
+  "six_paths",
+  "dual_split",
+]);
 const VALID_EYE_LOCK_MODES = new Set(["auto", "locked"]);
+const VALID_CHAKRA_THEMES = new Set(["classic", "amaterasu", "cyber", "golden", "crimson"]);
+const VALID_BACKGROUND_MODES = new Set(["webcam", "dark", "greenscreen"]);
 
 function clampNumber(value, min, max, fallback) {
   const num = Number(value);
@@ -44,6 +54,12 @@ export function loadSettings(defaults = {}, storageKey = STORAGE_KEY) {
     eyeRevealSeconds: 3.0,
     rasenganSensitivity: 60,
     eyeTriggerDistance: 1.15,
+    chakraTheme: "classic",
+    backgroundMode: "webcam",
+    dualEyeMode: false,
+    projectilesEnabled: true,
+    fireBreathEnabled: true,
+    amaterasuEnabled: true,
     ...defaults,
     quality: defaultQuality,
     qualityKey: defaultQuality,
@@ -88,6 +104,26 @@ export function loadSettings(defaults = {}, storageKey = STORAGE_KEY) {
       eyeTriggerDistance: Number(
         clampNumber(parsed.eyeTriggerDistance, 0.7, 1.6, base.eyeTriggerDistance).toFixed(2)
       ),
+      chakraTheme: VALID_CHAKRA_THEMES.has(parsed.chakraTheme)
+        ? parsed.chakraTheme
+        : base.chakraTheme,
+      backgroundMode: VALID_BACKGROUND_MODES.has(parsed.backgroundMode)
+        ? parsed.backgroundMode
+        : base.backgroundMode,
+      dualEyeMode:
+        typeof parsed.dualEyeMode === "boolean" ? parsed.dualEyeMode : base.dualEyeMode,
+      projectilesEnabled:
+        typeof parsed.projectilesEnabled === "boolean"
+          ? parsed.projectilesEnabled
+          : base.projectilesEnabled,
+      fireBreathEnabled:
+        typeof parsed.fireBreathEnabled === "boolean"
+          ? parsed.fireBreathEnabled
+          : base.fireBreathEnabled,
+      amaterasuEnabled:
+        typeof parsed.amaterasuEnabled === "boolean"
+          ? parsed.amaterasuEnabled
+          : base.amaterasuEnabled,
       // Sound always starts OFF on page load
       soundEnabled: false,
     };
@@ -122,6 +158,19 @@ export function saveSettings(settings, storageKey = STORAGE_KEY) {
     eyeTriggerDistance: Number(
       clampNumber(settings.eyeTriggerDistance, 0.7, 1.6, 1.15).toFixed(2)
     ),
+    chakraTheme: VALID_CHAKRA_THEMES.has(settings.chakraTheme)
+      ? settings.chakraTheme
+      : "classic",
+    backgroundMode: VALID_BACKGROUND_MODES.has(settings.backgroundMode)
+      ? settings.backgroundMode
+      : "webcam",
+    dualEyeMode: Boolean(settings.dualEyeMode),
+    projectilesEnabled:
+      typeof settings.projectilesEnabled === "boolean" ? settings.projectilesEnabled : true,
+    fireBreathEnabled:
+      typeof settings.fireBreathEnabled === "boolean" ? settings.fireBreathEnabled : true,
+    amaterasuEnabled:
+      typeof settings.amaterasuEnabled === "boolean" ? settings.amaterasuEnabled : true,
   };
 
   try {

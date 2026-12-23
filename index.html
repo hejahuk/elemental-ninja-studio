@@ -6,7 +6,7 @@
   <title>Elemental Ninja Studio — Dual-Hand &amp; Eye Tracking Anime VFX</title>
   <meta
     name="description"
-    content="Real-time dual-hand and face/eye webcam tracking with Fireball, Water, Rasengan, Odama Rasengan, Steam Burst, and Sharingan/Rinnegan Canvas 2D VFX."
+    content="Real-time dual-hand and face/eye webcam tracking with Fireball, Water, Chidori Lightning, Wind Vortex, Rasengan, Chakra Fist, Elemental Fusions, Fire Breath, Dojutsu Eyes, and .webm Video Recording."
   />
   <meta name="theme-color" content="#7c3aed" />
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
@@ -15,13 +15,32 @@
 </head>
 <body>
   <!-- Full-viewport webcam / demo stage + transparent HTML5 Canvas overlay -->
-  <main class="stage" id="stage">
+  <main class="stage" id="stage" data-bg="webcam">
     <video id="webcam" class="mirrored" playsinline autoplay muted></video>
     <canvas id="fx-canvas" aria-label="Interactive dual-hand and eye anime VFX overlay"></canvas>
     <div class="stage-vignette" aria-hidden="true"></div>
   </main>
 
+  <!-- White flash layer for Snapshot PNG & Shadow Clone POOF -->
   <div class="shutter-flash" id="shutter-flash" aria-hidden="true"></div>
+
+  <!-- Centered 3-2-1 Pose Countdown Overlay -->
+  <div class="countdown-overlay" id="countdownOverlay" aria-live="assertive" aria-hidden="true">
+    <div class="countdown-ring">
+      <span class="countdown-number" id="countdownNumber">3</span>
+    </div>
+    <span class="countdown-sub" id="countdownSub">Strike your pose!</span>
+  </div>
+
+  <!-- Top-center Anime Jutsu Combo Banner (hidden until triggered) -->
+  <div class="jutsu-banner" id="jutsuBanner" role="status" aria-live="polite" aria-hidden="true">
+    <span class="jutsu-banner-dot" aria-hidden="true"></span>
+    <div class="jutsu-banner-text">
+      <span class="jutsu-banner-title" id="jutsuBannerTitle">INFERNO TORNADO!</span>
+      <span class="jutsu-banner-subtitle" id="jutsuBannerSubtitle">Fire + Wind Fusion</span>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Top-left compact status pill: Hand 1, Hand 2, Eye, Camera/Demo, FPS -->
@@ -49,7 +68,7 @@
     <span class="fps-readout" id="fps-readout">-- FPS</span>
   </header>
 
-  <!-- Top-right utility buttons: Snapshot PNG & Collapsible Settings Drawer -->
+  <!-- Top-right utility buttons: Snapshot PNG, 3s Timer, Record Video, Settings Drawer -->
   <div class="top-right-tools">
     <button
       type="button"
@@ -63,6 +82,36 @@
         <circle cx="12" cy="13" r="4" />
       </svg>
     </button>
+
+    <button
+      type="button"
+      class="icon-btn timer-btn"
+      id="timer-snapshot-btn"
+      title="3s Pose Countdown Snapshot (T)"
+      aria-label="Start 3-second countdown snapshot"
+      aria-pressed="false"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="13" r="8" />
+        <path d="M12 9v4l2.5 1.5" />
+        <path d="M9 2h6" />
+        <path d="M12 2v3" />
+      </svg>
+      <span class="timer-badge" aria-hidden="true">3s</span>
+    </button>
+
+    <button
+      type="button"
+      class="icon-btn record-btn"
+      id="record-btn"
+      title="Record Video up to 15s .webm (R)"
+      aria-label="Toggle Video Recording"
+      aria-pressed="false"
+    >
+      <span class="record-dot" aria-hidden="true"></span>
+      <span class="record-label" id="record-label">REC 00:00</span>
+    </button>
+
     <button
       type="button"
       class="icon-btn"
@@ -74,27 +123,44 @@
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3" />
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
       </svg>
     </button>
   </div>
 
-  <!-- Collapsible Settings Drawer (closed by default) -->
+  <!-- Collapsible Settings Drawer (closed by default, cleanly scrollable) -->
   <aside class="settings-drawer" id="settings-drawer" aria-label="Effect Settings">
     <div class="drawer-header">
       <span class="drawer-title">Studio Settings</span>
       <button type="button" class="drawer-close" id="settings-close-btn" aria-label="Close Settings">&times;</button>
     </div>
 
+    <!-- Dojutsu Eye Style -->
     <div class="setting-section">
       <div class="setting-label-row">
         <span class="setting-label">Eye Style</span>
+        <span class="setting-hint">Keys 1&ndash;6</span>
       </div>
-      <div class="segmented" role="group" aria-label="Eye Style">
+      <div class="segmented eye-style-grid" role="group" aria-label="Eye Style">
         <button type="button" class="seg-btn eye-style-btn" data-eye-style="mangekyo" aria-pressed="true" title="Itachi Mangekyō Sharingan (Shortcut: 1)">Itachi Mangekyō</button>
         <button type="button" class="seg-btn eye-style-btn" data-eye-style="sharingan" aria-pressed="false" title="Classic 3-Tomoe Sharingan (Shortcut: 2)">Classic Sharingan</button>
         <button type="button" class="seg-btn eye-style-btn" data-eye-style="rinnegan" aria-pressed="false" title="Rinnegan (Shortcut: 3)">Rinnegan</button>
+        <button type="button" class="seg-btn eye-style-btn" data-eye-style="byakugan" aria-pressed="false" title="Byakugan + Temple Veins (Shortcut: 4)">Byakugan</button>
+        <button type="button" class="seg-btn eye-style-btn" data-eye-style="sage" aria-pressed="false" title="Sage Mode Toad Iris (Shortcut: 5)">Sage Mode</button>
+        <button type="button" class="seg-btn eye-style-btn" data-eye-style="six_paths" aria-pressed="false" title="Six Paths Cross Slit (Shortcut: 6)">Six Paths</button>
+        <button type="button" class="seg-btn eye-style-btn span-full" data-eye-style="dual_split" aria-pressed="false" title="Dual Split: Sharingan + Rinnegan">Dual Split (Sharingan + Rinnegan)</button>
       </div>
+    </div>
+
+    <!-- Dual-Eye Sync & Eye Lock -->
+    <div class="setting-section">
+      <label class="toggle-row" for="dual-eye-toggle">
+        <span class="toggle-row-text">
+          <span class="toggle-row-title">Dual-Eye Sync</span>
+          <span class="toggle-row-desc">Activate Dojutsu on both eyes together</span>
+        </span>
+        <input type="checkbox" class="studio-switch" id="dual-eye-toggle" />
+      </label>
     </div>
 
     <div class="setting-section">
@@ -107,6 +173,65 @@
       </div>
     </div>
 
+    <!-- Chakra Color Theme -->
+    <div class="setting-section">
+      <div class="setting-label-row">
+        <span class="setting-label">Chakra Color Theme</span>
+        <span class="setting-hint">Key C</span>
+      </div>
+      <div class="segmented theme-grid" role="group" aria-label="Chakra Color Theme">
+        <button type="button" class="seg-btn chakra-theme-btn" data-theme="classic" aria-pressed="true">Classic</button>
+        <button type="button" class="seg-btn chakra-theme-btn" data-theme="amaterasu" aria-pressed="false">Amaterasu</button>
+        <button type="button" class="seg-btn chakra-theme-btn" data-theme="cyber" aria-pressed="false">Cyber Neon</button>
+        <button type="button" class="seg-btn chakra-theme-btn" data-theme="golden" aria-pressed="false">Golden Sage</button>
+        <button type="button" class="seg-btn chakra-theme-btn" data-theme="crimson" aria-pressed="false">Crimson Eclipse</button>
+      </div>
+    </div>
+
+    <!-- Background Mode -->
+    <div class="setting-section">
+      <div class="setting-label-row">
+        <span class="setting-label">Background Mode</span>
+        <span class="setting-hint">Key B</span>
+      </div>
+      <div class="segmented" role="group" aria-label="Background Mode">
+        <button type="button" class="seg-btn bg-mode-btn" data-bg-mode="webcam" aria-pressed="true">Webcam</button>
+        <button type="button" class="seg-btn bg-mode-btn" data-bg-mode="dark" aria-pressed="false">Dark Studio</button>
+        <button type="button" class="seg-btn bg-mode-btn" data-bg-mode="greenscreen" aria-pressed="false">Green Screen</button>
+      </div>
+    </div>
+
+    <!-- Special FX Toggles -->
+    <div class="setting-section">
+      <div class="setting-label-row">
+        <span class="setting-label">Special FX</span>
+      </div>
+      <div class="toggle-group">
+        <label class="toggle-row" for="fx-projectiles-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Swipe-to-Launch Projectiles</span>
+            <span class="toggle-row-desc">Flick Fireball or Rasengan across screen</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="fx-projectiles-toggle" checked />
+        </label>
+        <label class="toggle-row" for="fx-firebreath-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Mouth-Open Fire Breath</span>
+            <span class="toggle-row-desc">Open mouth wide for Katon flame cone</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="fx-firebreath-toggle" checked />
+        </label>
+        <label class="toggle-row" for="fx-amaterasu-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Amaterasu Blink</span>
+            <span class="toggle-row-desc">Hard blink in Mangekyō ignites black flames</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="fx-amaterasu-toggle" checked />
+        </label>
+      </div>
+    </div>
+
+    <!-- Sliders -->
     <div class="setting-section" id="reveal-duration-section">
       <div class="setting-label-row">
         <label class="setting-label" for="reveal-timer-slider">Reveal Hold</label>
@@ -167,9 +292,11 @@
 
     <div class="legend-box">
       <strong>Gesture Legend</strong><br />
-      1 Finger = <strong>Fireball</strong> &bull; 2 Fingers = <strong>Water</strong> &bull; Cup Hand = <strong>Rasengan</strong> &bull;
-      2 Fingers / Palm at Eye = <strong>Eye Mode</strong> &bull; Fire + Water = <strong>Steam Burst</strong> &bull;
-      2-Hand Cup = <strong>Odama Rasengan</strong>
+      1 Finger = <strong>Fireball</strong> &bull; 2 Fingers = <strong>Water</strong> &bull; 3 Fingers = <strong>Chidori Lightning</strong> &bull;
+      4 Fingers = <strong>Wind Vortex</strong> &bull; Cup Hand = <strong>Rasengan</strong> &bull; Closed Fist = <strong>Chakra Punch</strong> &bull;
+      Hand at Eye = <strong>Dojutsu</strong> &bull; Open Mouth = <strong>Fire Breath</strong> &bull;
+      Cross 2 Fingers = <strong>Shadow Clone</strong> &bull; Flick = <strong>Launch Projectile</strong><br />
+      <strong>Fusions:</strong> Fire+Water (Steam) &bull; Fire+Wind (Inferno) &bull; Water+Lightning (Storm) &bull; Water+Wind (Frost) &bull; Fire+Lightning (Plasma) &bull; 2-Hand Cup (Odama)
     </div>
 
     <div class="shortcuts-box">
@@ -180,8 +307,12 @@
         <span><kbd>S</kbd> Sound</span>
         <span><kbd>D</kbd> Debug</span>
         <span><kbd>P</kbd> Snapshot</span>
-        <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Eyes</span>
-        <span><kbd>Esc</kbd> Close Drawer</span>
+        <span><kbd>T</kbd> 3s Timer</span>
+        <span><kbd>R</kbd> Record</span>
+        <span><kbd>B</kbd> Background</span>
+        <span><kbd>C</kbd> Theme</span>
+        <span><kbd>1</kbd>&ndash;<kbd>6</kbd> Eyes</span>
+        <span><kbd>Esc</kbd> Close</span>
       </div>
     </div>
   </aside>
@@ -190,10 +321,10 @@
   <section class="overlay-backdrop" id="overlay-backdrop" aria-label="Setup and camera status">
     <div class="studio-card">
       <div class="start-panel" id="start-panel">
-        <span class="studio-kicker">Dual-Hand &amp; Eye Tracking Anime VFX</span>
+        <span class="studio-kicker">Dual-Hand &amp; Eye Tracking Anime VFX Studio</span>
         <h1>Elemental Ninja Studio</h1>
         <p class="studio-subtitle">
-          Track <strong>both hands</strong> and your <strong>eyes</strong> simultaneously with real-time elemental chakra effects.
+          Wield <strong>6 hand elements</strong>, <strong>Dojutsu eyes</strong>, <strong>Fire Breath</strong>, <strong>Swipe Projectiles</strong>, and <strong>Elemental Fusions</strong> in real time.
         </p>
 
         <div class="gesture-grid">
@@ -202,33 +333,64 @@
               <span class="gesture-dot fire" aria-hidden="true"></span>
               <span class="gesture-title">1 Finger &rarr; Fireball</span>
             </div>
-            <p class="gesture-desc">Point your index finger to ignite a blazing fireball with inertia trails.</p>
+            <p class="gesture-desc">Blazing flame orb; flick wrist to launch.</p>
           </div>
           <div class="gesture-item">
             <div class="gesture-header">
               <span class="gesture-dot water" aria-hidden="true"></span>
               <span class="gesture-title">2 Fingers &rarr; Water</span>
             </div>
-            <p class="gesture-desc">Peace sign away from face to stretch glossy rippling water between tips.</p>
+            <p class="gesture-desc">Rippling liquid bridge; cross hands for Shadow Clone.</p>
+          </div>
+          <div class="gesture-item">
+            <div class="gesture-header">
+              <span class="gesture-dot lightning" aria-hidden="true"></span>
+              <span class="gesture-title">3 Fingers &rarr; Lightning</span>
+            </div>
+            <p class="gesture-desc">Crackling Chidori arcs across fingertips.</p>
+          </div>
+          <div class="gesture-item">
+            <div class="gesture-header">
+              <span class="gesture-dot wind" aria-hidden="true"></span>
+              <span class="gesture-title">4 Fingers &rarr; Wind</span>
+            </div>
+            <p class="gesture-desc">Swirling gale vortex &amp; swipe wind-slashes.</p>
           </div>
           <div class="gesture-item">
             <div class="gesture-header">
               <span class="gesture-dot rasengan" aria-hidden="true"></span>
-              <span class="gesture-title">Cupped Hand &rarr; Rasengan</span>
+              <span class="gesture-title">Cupped &rarr; Rasengan</span>
             </div>
-            <p class="gesture-desc">Hold your palm cupped like holding a ball for a 3D swirling chakra orb.</p>
+            <p class="gesture-desc">3D chakra orb; 2 hands for Odama or flick to launch.</p>
+          </div>
+          <div class="gesture-item">
+            <div class="gesture-header">
+              <span class="gesture-dot fist" aria-hidden="true"></span>
+              <span class="gesture-title">Fist &rarr; Shockwave</span>
+            </div>
+            <p class="gesture-desc">Chakra knuckles; punch forward for shockwave rings.</p>
           </div>
           <div class="gesture-item">
             <div class="gesture-header">
               <span class="gesture-dot eye" aria-hidden="true"></span>
-              <span class="gesture-title">Hand at Eye &rarr; Sharingan</span>
+              <span class="gesture-title">Eye Mode &amp; Amaterasu</span>
             </div>
-            <p class="gesture-desc">Cover an eye with 2 fingers or palm, then pull away for a dramatic reveal.</p>
+            <p class="gesture-desc">7 Dojutsu styles + hard-blink black flames.</p>
           </div>
-        </div>
-
-        <div class="combo-strip">
-          <strong>Two-Hand Combos:</strong> Bring <strong>Fire + Water</strong> together for a <strong>Steam Burst</strong>, or bring your second hand close to a <strong>Rasengan</strong> for an <strong>Odama Rasengan</strong>.
+          <div class="gesture-item">
+            <div class="gesture-header">
+              <span class="gesture-dot breath" aria-hidden="true"></span>
+              <span class="gesture-title">Open Mouth &rarr; Fire Breath</span>
+            </div>
+            <p class="gesture-desc">Roaring Katon flame cone from mouth tracking.</p>
+          </div>
+          <div class="gesture-item">
+            <div class="gesture-header">
+              <span class="gesture-dot combo" aria-hidden="true"></span>
+              <span class="gesture-title">2-Hand Combos</span>
+            </div>
+            <p class="gesture-desc">Steam, Inferno, Storm, Frost, Plasma &amp; Clones.</p>
+          </div>
         </div>
 
         <div class="card-actions">
@@ -248,7 +410,7 @@
         </div>
 
         <p class="privacy-note">
-          100% on-device MediaPipe WebAssembly (2 Hands + Face/Iris). Video never leaves your browser.
+          100% on-device MediaPipe WebAssembly (2 Hands + Face/Iris/Mouth). Video never leaves your browser.
         </p>
       </div>
 
@@ -277,10 +439,15 @@
     <div class="demo-bar" role="group" aria-label="Choose demo scene">
       <span class="demo-bar-tag">DEMO</span>
       <button type="button" class="demo-chip" data-demo-scene="showcase" aria-pressed="true">Showcase</button>
-      <button type="button" class="demo-chip" data-demo-scene="combos" aria-pressed="false">Fire + Water</button>
-      <button type="button" class="demo-chip" data-demo-scene="rasengan" aria-pressed="false">Rasengan</button>
+      <button type="button" class="demo-chip" data-demo-scene="combos" aria-pressed="false">Steam</button>
+      <button type="button" class="demo-chip" data-demo-scene="fusions" aria-pressed="false">Fusions</button>
+      <button type="button" class="demo-chip" data-demo-scene="lightning" aria-pressed="false">Lightning+Wind</button>
+      <button type="button" class="demo-chip" data-demo-scene="fist" aria-pressed="false">Shockwave Fist</button>
+      <button type="button" class="demo-chip" data-demo-scene="rasengan" aria-pressed="false">Launch Rasengan</button>
       <button type="button" class="demo-chip" data-demo-scene="odama" aria-pressed="false">Odama</button>
-      <button type="button" class="demo-chip" data-demo-scene="eyecover" aria-pressed="false">Eye Reveal</button>
+      <button type="button" class="demo-chip" data-demo-scene="clones" aria-pressed="false">Shadow Clone</button>
+      <button type="button" class="demo-chip" data-demo-scene="eyecover" aria-pressed="false">Eye+Amaterasu</button>
+      <button type="button" class="demo-chip" data-demo-scene="breath" aria-pressed="false">Fire Breath</button>
     </div>
   </div>
 
@@ -295,7 +462,7 @@
         <span id="camera-btn-label">Start Camera</span>
       </button>
 
-      <button type="button" class="btn btn-toggle" id="demo-toggle-btn" aria-pressed="false" title="Preview all elemental &amp; eye VFX without a webcam">
+      <button type="button" class="btn btn-toggle" id="demo-toggle-btn" aria-pressed="false" title="Preview all elemental, fusion &amp; eye VFX without a webcam">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polygon points="5 3 19 12 5 21 5 3" />
         </svg>
@@ -322,7 +489,7 @@
         Sound
       </button>
 
-      <button type="button" class="btn btn-toggle" id="debug-toggle-btn" aria-pressed="false" title="Show both hands' 21 landmarks, palm normal, cupped score, and eye targets (D)">
+      <button type="button" class="btn btn-toggle" id="debug-toggle-btn" aria-pressed="false" title="Show both hands' 21 landmarks, palm normal, cupped score, mouth &amp; eye targets (D)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="5" r="2" />
           <circle cx="6" cy="12" r="2" />

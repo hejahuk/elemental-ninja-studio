@@ -1,9 +1,17 @@
 /**
  * ============================================================================
- * HAND GEOMETRY & GESTURE CLASSIFIERS (FIRE, WATER, RASENGAN, EYE COVER)
+ * HAND GEOMETRY & GESTURE CLASSIFIERS
  * ----------------------------------------------------------------------------
  * Computes palm center, palm scale, 3D palm normal, cupped-hand score, and
- * classifies each hand independently without shared global state.
+ * classifies each hand independently without shared global state:
+ *   - eye_cover     (2-finger or flat-palm over eye / nose bridge)
+ *   - one_finger    (Fireball)
+ *   - two_fingers   (Water / Shadow Clone cross-seal)
+ *   - three_fingers (Lightning / Chidori)
+ *   - cupped_hand   (Rasengan / Odama Rasengan)
+ *   - four_fingers  (Wind Vortex)
+ *   - closed_fist   (Chakra Fist / Shockwave Punch)
+ *   - idle          (Relaxed neutral hand)
  * ============================================================================
  */
 
@@ -117,7 +125,7 @@ export function computeCuppedScore(points, palmCenter, palmScale) {
 
   if (openCount < 4) return 0;
 
-  // Thumb must be separated outward from index knuckle (not tucked into a fist)
+  // Thumb must be separated outward from index knuckle (not tucked into a fist or 4-finger wind pose)
   const thumbSep = dist2D(points[4], points[5]) / palmScale;
   const thumbPalm = dist2D(points[4], palmCenter) / palmScale;
   if (thumbSep < 0.44 && thumbPalm < 0.72) return 0;
@@ -138,22 +146,60 @@ export function computeCuppedScore(points, palmCenter, palmScale) {
 }
 
 /**
+ * Helper: average 2D cosine straightness across the 4 main fingers (1.0 = straight).
+ */
+function computeFourFingerStraightness(points) {
+  const chains = [
+    [5, 6, 8],
+    [9, 10, 12],
+    [13, 14, 16],
+    [17, 18, 20],
+  ];
+  let sumCos = 0;
+  for (const [mcpIdx, pipIdx, tipIdx] of chains) {
+    const mcp = points[mcpIdx];
+    const pip = points[pipIdx];
+    const tip = points[tipIdx];
+    const ax = pip.x - mcp.x;
+    const ay = pip.y - mcp.y;
+    const bx = tip.x - pip.x;
+    const by = tip.y - pip.y;
+    const aLen = Math.hypot(ax, ay) || 1;
+    const bLen = Math.hypot(bx, by) || 1;
+    sumCos += clamp((ax * bx + ay * by) / (aLen * bLen), -1, 1);
+  }
+  return sumCos / 4;
+}
+
+/**
  * Classifies a single hand's raw gesture.
  * Priority:
- *   1. Eye cover override (ONLY when 2 fingertips are right over an eye socket,
- *      OR a flat open palm—never a cupped Rasengan hand—is directly over an eye)
+ *   1. Eye cover override (ONLY when 2 fingertips are right over an eye socket
+ *      or nose bridge, OR a flat open palm—never a cupped Rasengan hand—is
+ *      directly over an eye / nose bridge)
  *   2. 1 Finger Up (Index only, thumb ignored) -> Fireball ("one_finger")
  *   3. 2 Fingers Up (Index + Middle, away from eye) -> Water ("two_fingers")
- *   4. Cupped Hand (all 5 fingers gently curved) -> Rasengan ("cupped_hand")
- *   5. Otherwise -> Idle ("idle")
+ *   4. 3 Fingers Up (Index + Middle + Ring, Pinky down) -> Lightning ("three_fingers")
+ *   5. Cupped Hand (all 5 fingers gently curved, thumb spread) -> Rasengan ("cupped_hand")
+ *   6. 4 Fingers Up (Index + Middle + Ring + Pinky straight, thumb tucked or flat open) -> Wind ("four_fingers")
+ *   7. Closed Fist (all 4 main fingers curled tightly into palm) -> Chakra Fist ("closed_fist")
+ *   8. Otherwise -> Idle ("idle")
  */
 export function classifyHandGesture(points, palmCenter, palmScale, settings, eyeProximity) {
   if (!points || points.length < 21) {
-    return { gesture: "idle", cuppedScore: 0, targetEyeKey: null };
+    return {
+      gesture: "idle",
+      cuppedScore: 0,
+      targetEyeKey: null,
+      coveredEyes: [],
+      bridgeCovered: false,
+    };
   }
 
   const wrist = points[0];
+  const safeScale = Math.max(24, palmScale || 100);
   const ratio = TRACKING_CONFIG.fingerExtendedRatio;
+  const fistRatio = TRACKING_CONFIG.fistCurledRatio || 1.04;
 
   const isFingerUp = (pipIdx, tipIdx) => {
     const dTip = dist2D(wrist, points[tipIdx]);
@@ -166,16 +212,17 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
   const ringUp = isFingerUp(14, 16);
   const pinkyUp = isFingerUp(18, 20);
 
-  const cuppedScore = computeCuppedScore(points, palmCenter, palmScale);
+  const cuppedScore = computeCuppedScore(points, palmCenter, safeScale);
 
   // Sensitivity slider (20..95) maps cleanly to cupped threshold (0.72 down to 0.24)
-  const sensitivity = settings && typeof settings.rasenganSensitivity === "number"
-    ? settings.rasenganSensitivity
-    : 60;
+  const sensitivity =
+    settings && typeof settings.rasenganSensitivity === "number"
+      ? settings.rasenganSensitivity
+      : 60;
   const rasenganThreshold = lerp(0.72, 0.24, clamp((sensitivity - 20) / 75, 0, 1));
 
   // 1. Face + Hand Eye-Cover Override (strictly guarded against false Rasengan/Water hijacks)
-  if (eyeProximity && eyeProximity.eyeKey) {
+  if (eyeProximity && (eyeProximity.eyeKey || eyeProximity.bridgeCovered)) {
     const isTwoFingers = indexUp && middleUp && !ringUp && !pinkyUp;
     // Flat open palm covering the eye socket: 3+ fingers up AND NOT cupped like a Rasengan
     const isFlatOpenPalm =
@@ -188,28 +235,134 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
     const flatPalmCover = isFlatOpenPalm && Boolean(eyeProximity.palmClose);
 
     if (twoFingerCover || flatPalmCover) {
+      const coveredEyes =
+        Array.isArray(eyeProximity.coveredEyes) && eyeProximity.coveredEyes.length > 0
+          ? eyeProximity.coveredEyes
+          : eyeProximity.eyeKey
+            ? [eyeProximity.eyeKey]
+            : [];
       return {
         gesture: "eye_cover",
         cuppedScore,
-        targetEyeKey: eyeProximity.eyeKey,
+        targetEyeKey: eyeProximity.eyeKey || coveredEyes[0] || "right",
+        coveredEyes,
+        bridgeCovered: Boolean(eyeProximity.bridgeCovered),
       };
     }
   }
 
   // 2. 1 Finger Up (Index only, thumb ignored) -> Fireball
   if (indexUp && !middleUp && !ringUp && !pinkyUp) {
-    return { gesture: "one_finger", cuppedScore, targetEyeKey: null };
+    return {
+      gesture: "one_finger",
+      cuppedScore,
+      targetEyeKey: null,
+      coveredEyes: [],
+      bridgeCovered: false,
+    };
   }
 
   // 3. 2 Fingers Up (Index + Middle, thumb ignored, away from eye) -> Water
   if (indexUp && middleUp && !ringUp && !pinkyUp) {
-    return { gesture: "two_fingers", cuppedScore, targetEyeKey: null };
+    return {
+      gesture: "two_fingers",
+      cuppedScore,
+      targetEyeKey: null,
+      coveredEyes: [],
+      bridgeCovered: false,
+    };
   }
 
-  // 4. Open Cupped Hand (all 5 fingers relaxed curved inward) -> Rasengan
-  if (cuppedScore >= rasenganThreshold) {
-    return { gesture: "cupped_hand", cuppedScore, targetEyeKey: null };
+  // Thumb tuck evaluation (used to distinguish 4-finger Wind Vortex from cupped Rasengan)
+  const thumbSep = dist2D(points[4], points[5]) / safeScale;
+  const thumbPalm = dist2D(points[4], palmCenter) / safeScale;
+  const thumbToRingMcp = dist2D(points[4], points[13]) / safeScale;
+  const thumbTucked = (thumbSep < 0.48 && thumbPalm < 0.76) || thumbToRingMcp < 0.62;
+
+  // 4. Open Cupped Hand (all 5 fingers gently curved inward, thumb spread) -> Rasengan
+  //    Priority stays cleanly ahead of three_fingers / four_fingers whenever cuppedScore >= threshold!
+  //    (A true 3-finger pose has pinky curled down -> openCount < 4 -> cuppedScore === 0.)
+  if (!thumbTucked && cuppedScore >= rasenganThreshold) {
+    return {
+      gesture: "cupped_hand",
+      cuppedScore,
+      targetEyeKey: null,
+      coveredEyes: [],
+      bridgeCovered: false,
+    };
   }
 
-  return { gesture: "idle", cuppedScore, targetEyeKey: null };
+  // 5. 3 Fingers Up (Index + Middle + Ring UP, Pinky curled DOWN) -> Lightning / Chidori
+  if (indexUp && middleUp && ringUp && !pinkyUp) {
+    return {
+      gesture: "three_fingers",
+      cuppedScore,
+      targetEyeKey: null,
+      coveredEyes: [],
+      bridgeCovered: false,
+    };
+  }
+
+  // 6. 4 Fingers Up (Index + Middle + Ring + Pinky UP, thumb tucked OR flat straight open hand) -> Wind Vortex
+  if (indexUp && middleUp && ringUp && pinkyUp) {
+    const straightness = computeFourFingerStraightness(points);
+    if (thumbTucked || (straightness >= 0.93 && cuppedScore < rasenganThreshold)) {
+      return {
+        gesture: "four_fingers",
+        cuppedScore,
+        targetEyeKey: null,
+        coveredEyes: [],
+        bridgeCovered: false,
+      };
+    }
+  }
+
+  // 7. Closed Fist (all 4 main fingers tightly curled into palm) -> Chakra Fist
+  if (!indexUp && !middleUp && !ringUp && !pinkyUp) {
+    const fingerPairs = [
+      [6, 8],
+      [10, 12],
+      [14, 16],
+      [18, 20],
+    ];
+    let allCurledTight = true;
+    let palmDistSum = 0;
+
+    for (const [pipIdx, tipIdx] of fingerPairs) {
+      const dWristTip = dist2D(wrist, points[tipIdx]);
+      const dWristPip = dist2D(wrist, points[pipIdx]);
+      const dPalmTip = dist2D(palmCenter, points[tipIdx]) / safeScale;
+      if (dWristPip <= 1 || dWristTip >= dWristPip * fistRatio || dPalmTip >= 0.70) {
+        allCurledTight = false;
+        break;
+      }
+      palmDistSum += dPalmTip;
+    }
+
+    if (allCurledTight) {
+      const avgPalmDist = palmDistSum / 4;
+      const thumbNearFist =
+        thumbPalm < 0.92 ||
+        dist2D(points[4], points[6]) / safeScale < 0.68 ||
+        dist2D(points[4], points[10]) / safeScale < 0.68;
+
+      if (avgPalmDist < 0.58 && thumbNearFist) {
+        return {
+          gesture: "closed_fist",
+          cuppedScore,
+          targetEyeKey: null,
+          coveredEyes: [],
+          bridgeCovered: false,
+        };
+      }
+    }
+  }
+
+  return {
+    gesture: "idle",
+    cuppedScore,
+    targetEyeKey: null,
+    coveredEyes: [],
+    bridgeCovered: false,
+  };
 }
