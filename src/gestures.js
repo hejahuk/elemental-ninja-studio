@@ -1,0 +1,215 @@
+/**
+ * ============================================================================
+ * HAND GEOMETRY & GESTURE CLASSIFIERS (FIRE, WATER, RASENGAN, EYE COVER)
+ * ----------------------------------------------------------------------------
+ * Computes palm center, palm scale, 3D palm normal, cupped-hand score, and
+ * classifies each hand independently without shared global state.
+ * ============================================================================
+ */
+
+import { TRACKING_CONFIG } from "./config.js";
+import { clamp, lerp, dist2D, sub3, cross3, norm3 } from "./math.js";
+
+/**
+ * Computes palm center (canvas pixels), palm scale (wrist-to-middle-knuckle px),
+ * normalized scale factor (1.0 around 120 px), and unit 3D palm normal vector.
+ */
+export function computePalmMetrics(points, rawLandmarks, mirrored) {
+  // Palm center = average of wrist (0) and the 4 main knuckles (5, 9, 13, 17)
+  const palmIndices = [0, 5, 9, 13, 17];
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  for (const idx of palmIndices) {
+    cx += points[idx].x;
+    cy += points[idx].y;
+    cz += points[idx].z;
+  }
+  const palmCenter = { x: cx / 5, y: cy / 5, z: cz / 5 };
+  const palmScale = clamp(dist2D(points[0], points[9]), 40, 340);
+
+  // 3D palm normal from cross product of (indexMCP - wrist) x (pinkyMCP - wrist)
+  const v1 = sub3(rawLandmarks[5], rawLandmarks[0]);
+  const v2 = sub3(rawLandmarks[17], rawLandmarks[0]);
+  let normal = norm3(cross3(v1, v2));
+
+  // Orient palm normal toward the viewer (-z in MediaPipe)
+  if (normal.z > 0) {
+    normal = { x: -normal.x, y: -normal.y, z: -normal.z };
+  }
+
+  // If palm is held horizontally like a bowl facing upward, ensure normal points upward (-y)
+  const wristToMidY = points[9].y - points[0].y;
+  if (Math.abs(normal.z) < 0.35 && normal.y > 0.15 && wristToMidY < 0) {
+    normal = { x: -normal.x, y: -normal.y, z: normal.z };
+  }
+
+  // Mirror X component when video is horizontally mirrored
+  if (mirrored) {
+    normal.x = -normal.x;
+  }
+
+  return {
+    palmCenter,
+    palmScale,
+    scaleFactor: palmScale / 120,
+    palmNormal: normal,
+  };
+}
+
+/**
+ * Forgiving, reliable Cupped-Hand (Rasengan) score in [0..1].
+ * Combines 2D finger extension ratios, finger-segment inward bend, fingertip
+ * clustering around the palm hollow, thumb separation, and optional 3D z-concavity.
+ */
+export function computeCuppedScore(points, palmCenter, palmScale) {
+  const wrist = points[0];
+  const fingers = [
+    [5, 6, 8],   // index
+    [9, 10, 12], // middle
+    [13, 14, 16],// ring
+    [17, 18, 20],// pinky
+  ];
+
+  let openCount = 0;
+  let bendAccumulator = 0;
+  let tipDistSum = 0;
+  let tipZSum = 0;
+
+  for (const [mcpIdx, pipIdx, tipIdx] of fingers) {
+    const mcp = points[mcpIdx];
+    const pip = points[pipIdx];
+    const tip = points[tipIdx];
+
+    const dWristMcp = dist2D(wrist, mcp) || 1;
+    const dWristTip = dist2D(wrist, tip);
+    const dPalmTip = dist2D(palmCenter, tip);
+    const extRatio = dWristTip / dWristMcp;
+    const palmTipRatio = dPalmTip / palmScale;
+
+    // Check finger is NOT tucked into a closed fist
+    if (extRatio > 1.16 && palmTipRatio > 0.64) {
+      openCount += 1;
+    }
+
+    // Segment bend angle: straight finger has cos ~ 0.99, cupped finger has cos ~ 0.45..0.95
+    const ax = pip.x - mcp.x;
+    const ay = pip.y - mcp.y;
+    const bx = tip.x - pip.x;
+    const by = tip.y - pip.y;
+    const aLen = Math.hypot(ax, ay) || 1;
+    const bLen = Math.hypot(bx, by) || 1;
+    const cosAngle = clamp((ax * bx + ay * by) / (aLen * bLen), -1, 1);
+
+    // Score 1: ideal cupped extension ratio sits roughly in [1.24 .. 1.84]
+    const ratioCup =
+      extRatio >= 1.24 && extRatio <= 1.84
+        ? 1 - Math.abs(extRatio - 1.54) / 0.42
+        : 0;
+
+    // Score 2: gentle inward segment bend (peaks around 15–55 deg curve, low for rigid flat fingers)
+    const angleCup = clamp((0.975 - cosAngle) / 0.24, 0, 1);
+
+    bendAccumulator += Math.max(clamp(ratioCup, 0, 1) * 0.72, angleCup * 0.85);
+    tipDistSum += palmTipRatio;
+    tipZSum += tip.z;
+  }
+
+  if (openCount < 4) return 0;
+
+  // Thumb must be separated outward from index knuckle (not tucked into a fist)
+  const thumbSep = dist2D(points[4], points[5]) / palmScale;
+  const thumbPalm = dist2D(points[4], palmCenter) / palmScale;
+  if (thumbSep < 0.44 && thumbPalm < 0.72) return 0;
+  const thumbScore = clamp((Math.max(thumbSep, thumbPalm * 0.75) - 0.42) / 0.35, 0, 1);
+
+  const avgBend = bendAccumulator / 4;
+  const avgTipPalm = tipDistSum / 4;
+
+  // Cupped fingers hover closer around the hollow (0.85..1.48) than rigidly flat splayed fingers (>1.65)
+  const hollowScore = clamp(1 - Math.max(0, avgTipPalm - 1.38) / 0.42, 0.15, 1);
+
+  // Gentle 3D concavity bonus: fingertips slightly closer to camera (-z) than palm center
+  const avgTipZ = (tipZSum + points[4].z) / 5;
+  const concavityZ = palmCenter.z - avgTipZ;
+  const zBonus = clamp((concavityZ - 0.008) / 0.055, 0, 0.34);
+
+  return clamp(avgBend * 0.62 + hollowScore * 0.24 + thumbScore * 0.14 + zBonus, 0, 1);
+}
+
+/**
+ * Classifies a single hand's raw gesture.
+ * Priority:
+ *   1. Eye cover override (ONLY when 2 fingertips are right over an eye socket,
+ *      OR a flat open palm—never a cupped Rasengan hand—is directly over an eye)
+ *   2. 1 Finger Up (Index only, thumb ignored) -> Fireball ("one_finger")
+ *   3. 2 Fingers Up (Index + Middle, away from eye) -> Water ("two_fingers")
+ *   4. Cupped Hand (all 5 fingers gently curved) -> Rasengan ("cupped_hand")
+ *   5. Otherwise -> Idle ("idle")
+ */
+export function classifyHandGesture(points, palmCenter, palmScale, settings, eyeProximity) {
+  if (!points || points.length < 21) {
+    return { gesture: "idle", cuppedScore: 0, targetEyeKey: null };
+  }
+
+  const wrist = points[0];
+  const ratio = TRACKING_CONFIG.fingerExtendedRatio;
+
+  const isFingerUp = (pipIdx, tipIdx) => {
+    const dTip = dist2D(wrist, points[tipIdx]);
+    const dPip = dist2D(wrist, points[pipIdx]);
+    return dPip > 1 && dTip > dPip * ratio;
+  };
+
+  const indexUp = isFingerUp(6, 8);
+  const middleUp = isFingerUp(10, 12);
+  const ringUp = isFingerUp(14, 16);
+  const pinkyUp = isFingerUp(18, 20);
+
+  const cuppedScore = computeCuppedScore(points, palmCenter, palmScale);
+
+  // Sensitivity slider (20..95) maps cleanly to cupped threshold (0.72 down to 0.24)
+  const sensitivity = settings && typeof settings.rasenganSensitivity === "number"
+    ? settings.rasenganSensitivity
+    : 60;
+  const rasenganThreshold = lerp(0.72, 0.24, clamp((sensitivity - 20) / 75, 0, 1));
+
+  // 1. Face + Hand Eye-Cover Override (strictly guarded against false Rasengan/Water hijacks)
+  if (eyeProximity && eyeProximity.eyeKey) {
+    const isTwoFingers = indexUp && middleUp && !ringUp && !pinkyUp;
+    // Flat open palm covering the eye socket: 3+ fingers up AND NOT cupped like a Rasengan
+    const isFlatOpenPalm =
+      indexUp &&
+      middleUp &&
+      ringUp &&
+      cuppedScore < Math.max(0.42, rasenganThreshold * 0.85);
+
+    const twoFingerCover = isTwoFingers && Boolean(eyeProximity.tipsClose);
+    const flatPalmCover = isFlatOpenPalm && Boolean(eyeProximity.palmClose);
+
+    if (twoFingerCover || flatPalmCover) {
+      return {
+        gesture: "eye_cover",
+        cuppedScore,
+        targetEyeKey: eyeProximity.eyeKey,
+      };
+    }
+  }
+
+  // 2. 1 Finger Up (Index only, thumb ignored) -> Fireball
+  if (indexUp && !middleUp && !ringUp && !pinkyUp) {
+    return { gesture: "one_finger", cuppedScore, targetEyeKey: null };
+  }
+
+  // 3. 2 Fingers Up (Index + Middle, thumb ignored, away from eye) -> Water
+  if (indexUp && middleUp && !ringUp && !pinkyUp) {
+    return { gesture: "two_fingers", cuppedScore, targetEyeKey: null };
+  }
+
+  // 4. Open Cupped Hand (all 5 fingers relaxed curved inward) -> Rasengan
+  if (cuppedScore >= rasenganThreshold) {
+    return { gesture: "cupped_hand", cuppedScore, targetEyeKey: null };
+  }
+
+  return { gesture: "idle", cuppedScore, targetEyeKey: null };
+}

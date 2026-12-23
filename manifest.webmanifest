@@ -1,0 +1,24 @@
+{
+  "name": "Elemental Ninja Studio",
+  "short_name": "Ninja Studio",
+  "description": "Real-time dual-hand and face/eye webcam tracking with Fireball, Water, Rasengan, Odama Rasengan, Steam Burst, and Sharingan/Rinnegan Canvas 2D VFX.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0B0B0F",
+  "theme_color": "#7C3AED",
+  "icons": [
+    {
+      "src": "./assets/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Elemental Ninja Studio — Dual-Hand &amp; Eye Tracking Anime VFX</title>
+  <meta
+    name="description"
+    content="Real-time dual-hand and face/eye webcam tracking with Fireball, Water, Rasengan, Odama Rasengan, Steam Burst, and Sharingan/Rinnegan Canvas 2D VFX."
+  />
+  <meta name="theme-color" content="#7c3aed" />
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <!-- Full-viewport webcam / demo stage + transparent HTML5 Canvas overlay -->
+  <main class="stage" id="stage">
+    <video id="webcam" class="mirrored" playsinline autoplay muted></video>
+    <canvas id="fx-canvas" aria-label="Interactive dual-hand and eye anime VFX overlay"></canvas>
+    <div class="stage-vignette" aria-hidden="true"></div>
+  </main>
+
+  <div class="shutter-flash" id="shutter-flash" aria-hidden="true"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Top-left compact status pill: Hand 1, Hand 2, Eye, Camera/Demo, FPS -->
+  <header class="status-pill" id="status-pill" aria-live="polite">
+    <span class="status-badge">
+      <span class="state-dot" id="h1-dot" data-state="idle"></span>
+      <span class="status-prefix">H1</span>
+      <span class="status-value" id="h1-label">Idle</span>
+    </span>
+    <span class="pill-divider" aria-hidden="true"></span>
+    <span class="status-badge">
+      <span class="state-dot" id="h2-dot" data-state="idle"></span>
+      <span class="status-prefix">H2</span>
+      <span class="status-value" id="h2-label">Idle</span>
+    </span>
+    <span class="pill-divider" aria-hidden="true"></span>
+    <span class="status-badge">
+      <span class="state-dot" id="eye-dot" data-state="idle"></span>
+      <span class="status-prefix">Eye</span>
+      <span class="status-value" id="eye-label">Off</span>
+    </span>
+    <span class="pill-divider hide-sm" aria-hidden="true"></span>
+    <span class="camera-badge" id="camera-status">Camera Off</span>
+    <span class="pill-divider" aria-hidden="true"></span>
+    <span class="fps-readout" id="fps-readout">-- FPS</span>
+  </header>
+
+  <!-- Top-right utility buttons: Snapshot PNG & Collapsible Settings Drawer -->
+  <div class="top-right-tools">
+    <button
+      type="button"
+      class="icon-btn"
+      id="snapshot-btn"
+      title="Save Snapshot PNG (P)"
+      aria-label="Save Snapshot as PNG"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+        <circle cx="12" cy="13" r="4" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="icon-btn"
+      id="settings-toggle-btn"
+      aria-expanded="false"
+      aria-controls="settings-drawer"
+      title="Open Studio Settings"
+      aria-label="Toggle Settings Drawer"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+    </button>
+  </div>
+
+  <!-- Collapsible Settings Drawer (closed by default) -->
+  <aside class="settings-drawer" id="settings-drawer" aria-label="Effect Settings">
+    <div class="drawer-header">
+      <span class="drawer-title">Studio Settings</span>
+      <button type="button" class="drawer-close" id="settings-close-btn" aria-label="Close Settings">&times;</button>
+    </div>
+
+    <div class="setting-section">
+      <div class="setting-label-row">
+        <span class="setting-label">Eye Style</span>
+      </div>
+      <div class="segmented" role="group" aria-label="Eye Style">
+        <button type="button" class="seg-btn eye-style-btn" data-eye-style="mangekyo" aria-pressed="true" title="Itachi Mangekyō Sharingan (Shortcut: 1)">Itachi Mangekyō</button>
+        <button type="button" class="seg-btn eye-style-btn" data-eye-style="sharingan" aria-pressed="false" title="Classic 3-Tomoe Sharingan (Shortcut: 2)">Classic Sharingan</button>
+        <button type="button" class="seg-btn eye-style-btn" data-eye-style="rinnegan" aria-pressed="false" title="Rinnegan (Shortcut: 3)">Rinnegan</button>
+      </div>
+    </div>
+
+    <div class="setting-section">
+      <div class="setting-label-row">
+        <span class="setting-label">Eye Lock Mode</span>
+      </div>
+      <div class="segmented cols-2" role="group" aria-label="Eye Lock Mode">
+        <button type="button" class="seg-btn eye-lock-btn" data-eye-lock="auto" aria-pressed="true">Auto Reveal</button>
+        <button type="button" class="seg-btn eye-lock-btn" data-eye-lock="locked" aria-pressed="false">Keep Locked On</button>
+      </div>
+    </div>
+
+    <div class="setting-section" id="reveal-duration-section">
+      <div class="setting-label-row">
+        <label class="setting-label" for="reveal-timer-slider">Reveal Hold</label>
+        <span class="setting-value" id="reveal-timer-val">3.0s</span>
+      </div>
+      <input
+        type="range"
+        id="reveal-timer-slider"
+        class="studio-slider"
+        min="1.5"
+        max="6.0"
+        step="0.5"
+        value="3.0"
+      />
+    </div>
+
+    <div class="setting-section">
+      <div class="setting-label-row">
+        <label class="setting-label" for="rasengan-sens-slider">Rasengan Sensitivity</label>
+        <span class="setting-value" id="rasengan-sens-val">60%</span>
+      </div>
+      <input
+        type="range"
+        id="rasengan-sens-slider"
+        class="studio-slider"
+        min="20"
+        max="95"
+        step="5"
+        value="60"
+      />
+    </div>
+
+    <div class="setting-section">
+      <div class="setting-label-row">
+        <label class="setting-label" for="eye-dist-slider">Eye Trigger Distance</label>
+        <span class="setting-value" id="eye-dist-val">1.15&times;</span>
+      </div>
+      <input
+        type="range"
+        id="eye-dist-slider"
+        class="studio-slider"
+        min="0.75"
+        max="1.55"
+        step="0.05"
+        value="1.15"
+      />
+    </div>
+
+    <div class="setting-section">
+      <button type="button" class="btn btn-reset" id="reset-defaults-btn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="1 4 1 10 7 10" />
+          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+        </svg>
+        Reset Defaults
+      </button>
+    </div>
+
+    <div class="legend-box">
+      <strong>Gesture Legend</strong><br />
+      1 Finger = <strong>Fireball</strong> &bull; 2 Fingers = <strong>Water</strong> &bull; Cup Hand = <strong>Rasengan</strong> &bull;
+      2 Fingers / Palm at Eye = <strong>Eye Mode</strong> &bull; Fire + Water = <strong>Steam Burst</strong> &bull;
+      2-Hand Cup = <strong>Odama Rasengan</strong>
+    </div>
+
+    <div class="shortcuts-box">
+      <div class="shortcuts-title">Keyboard Shortcuts</div>
+      <div class="shortcuts-grid">
+        <span><kbd>Space</kbd> Camera</span>
+        <span><kbd>M</kbd> Mirror</span>
+        <span><kbd>S</kbd> Sound</span>
+        <span><kbd>D</kbd> Debug</span>
+        <span><kbd>P</kbd> Snapshot</span>
+        <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Eyes</span>
+        <span><kbd>Esc</kbd> Close Drawer</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Start / Loading / Error centered studio overlay -->
+  <section class="overlay-backdrop" id="overlay-backdrop" aria-label="Setup and camera status">
+    <div class="studio-card">
+      <div class="start-panel" id="start-panel">
+        <span class="studio-kicker">Dual-Hand &amp; Eye Tracking Anime VFX</span>
+        <h1>Elemental Ninja Studio</h1>
+        <p class="studio-subtitle">
+          Track <strong>both hands</strong> and your <strong>eyes</strong> simultaneously with real-time elemental chakra effects.
+        </p>
+
+        <div class="gesture-grid">
+          <div class="gesture-item">
+            <div class="gesture-header">
+              <span class="gesture-dot fire" aria-hidden="true"></span>
+              <span class="gesture-title">1 Finger &rarr; Fireball</span>
+            </div>
+            <p class="gesture-desc">Point your index finger to ignite a blazing fireball with inertia trails.</p>
+          </div>
+          <div class="gesture-item">
+            <div class="gesture-header">
+              <span class="gesture-dot water" aria-hidden="true"></span>
+              <span class="gesture-title">2 Fingers &rarr; Water</span>
+            </div>
+            <p class="gesture-desc">Peace sign away from face to stretch glossy rippling water between tips.</p>
+          </div>
+          <div class="gesture-item">
+            <div class="gesture-header">
+              <span class="gesture-dot rasengan" aria-hidden="true"></span>
+              <span class="gesture-title">Cupped Hand &rarr; Rasengan</span>
+            </div>
+            <p class="gesture-desc">Hold your palm cupped like holding a ball for a 3D swirling chakra orb.</p>
+          </div>
+          <div class="gesture-item">
+            <div class="gesture-header">
+              <span class="gesture-dot eye" aria-hidden="true"></span>
+              <span class="gesture-title">Hand at Eye &rarr; Sharingan</span>
+            </div>
+            <p class="gesture-desc">Cover an eye with 2 fingers or palm, then pull away for a dramatic reveal.</p>
+          </div>
+        </div>
+
+        <div class="combo-strip">
+          <strong>Two-Hand Combos:</strong> Bring <strong>Fire + Water</strong> together for a <strong>Steam Burst</strong>, or bring your second hand close to a <strong>Rasengan</strong> for an <strong>Odama Rasengan</strong>.
+        </div>
+
+        <div class="card-actions">
+          <button type="button" class="btn btn-primary card-cta" id="hero-start-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 7l-7 5 7 5V7z" />
+              <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+            </svg>
+            Start Camera
+          </button>
+          <button type="button" class="btn btn-secondary card-cta" id="hero-demo-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="5 3 19 12 5 21 5 3" />
+            </svg>
+            Try Interactive Demo
+          </button>
+        </div>
+
+        <p class="privacy-note">
+          100% on-device MediaPipe WebAssembly (2 Hands + Face/Iris). Video never leaves your browser.
+        </p>
+      </div>
+
+      <div class="loading-panel" id="loading-panel" role="status">
+        <div class="spinner" aria-hidden="true"></div>
+        <div class="loading-text" id="loading-text">Starting webcam &amp; AI trackers&hellip;</div>
+        <div class="loading-subtext" id="loading-subtext">Loading MediaPipe HandLandmarker (2 hands) &amp; FaceLandmarker</div>
+      </div>
+
+      <div class="error-panel" id="error-panel" role="alert">
+        <span class="error-badge" id="error-badge">Setup Notice</span>
+        <h2 class="error-title" id="error-title">Unable to start camera</h2>
+        <p class="error-message" id="error-message"></p>
+        <div class="error-tips" id="error-tips"></div>
+        <div class="error-actions">
+          <button type="button" class="btn btn-primary" id="error-retry-btn">Try Again</button>
+          <button type="button" class="btn btn-secondary" id="error-demo-btn">Try Demo</button>
+          <button type="button" class="btn" id="error-dismiss-btn">Back</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Demo scene selector chip bar (shown only while Demo Mode is active) -->
+  <div class="demo-bar-wrap" id="demo-bar-wrap" aria-label="Interactive demo scenes" aria-hidden="true">
+    <div class="demo-bar" role="group" aria-label="Choose demo scene">
+      <span class="demo-bar-tag">DEMO</span>
+      <button type="button" class="demo-chip" data-demo-scene="showcase" aria-pressed="true">Showcase</button>
+      <button type="button" class="demo-chip" data-demo-scene="combos" aria-pressed="false">Fire + Water</button>
+      <button type="button" class="demo-chip" data-demo-scene="rasengan" aria-pressed="false">Rasengan</button>
+      <button type="button" class="demo-chip" data-demo-scene="odama" aria-pressed="false">Odama</button>
+      <button type="button" class="demo-chip" data-demo-scene="eyecover" aria-pressed="false">Eye Reveal</button>
+    </div>
+  </div>
+
+  <!-- Bottom compact floating toolbar (single row on desktop) -->
+  <nav class="toolbar-wrap" aria-label="Camera and effect controls">
+    <div class="toolbar">
+      <button type="button" class="btn btn-primary" id="camera-toggle-btn" title="Start or stop webcam (Space)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M23 7l-7 5 7 5V7z" />
+          <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+        </svg>
+        <span id="camera-btn-label">Start Camera</span>
+      </button>
+
+      <button type="button" class="btn btn-toggle" id="demo-toggle-btn" aria-pressed="false" title="Preview all elemental &amp; eye VFX without a webcam">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="5 3 19 12 5 21 5 3" />
+        </svg>
+        <span id="demo-btn-label">Try Demo</span>
+      </button>
+
+      <span class="toolbar-sep" aria-hidden="true"></span>
+
+      <button type="button" class="btn btn-toggle" id="mirror-toggle-btn" aria-pressed="true" title="Flip video and overlay horizontally like a mirror (M)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v18" />
+          <path d="M8 7l-5 5 5 5V7z" />
+          <path d="M16 7l5 5-5 5V7z" />
+        </svg>
+        Mirror
+      </button>
+
+      <button type="button" class="btn btn-toggle" id="sound-toggle-btn" aria-pressed="false" title="Enable synthesized Web Audio elemental sound effects (S)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+        Sound
+      </button>
+
+      <button type="button" class="btn btn-toggle" id="debug-toggle-btn" aria-pressed="false" title="Show both hands' 21 landmarks, palm normal, cupped score, and eye targets (D)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="5" r="2" />
+          <circle cx="6" cy="12" r="2" />
+          <circle cx="18" cy="12" r="2" />
+          <circle cx="12" cy="19" r="2" />
+          <path d="M12 7v10M7.5 11l3-4.5M16.5 11l-3-4.5" />
+        </svg>
+        Hand/Eye Debug
+      </button>
+
+      <span class="toolbar-sep" aria-hidden="true"></span>
+
+      <div class="quality-group" role="group" aria-label="Effect quality">
+        <span class="quality-label">Quality</span>
+        <button type="button" class="quality-btn" data-quality="low" aria-pressed="false">Low</button>
+        <button type="button" class="quality-btn" data-quality="medium" aria-pressed="true">Medium</button>
+        <button type="button" class="quality-btn" data-quality="high" aria-pressed="false">High</button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Early file:// guard so double-clicking index.html shows clear instructions immediately -->
+  <script>
+    (function checkFileProtocolEarly() {
+      if (window.location.protocol === "file:") {
+        var startPanel = document.getElementById("start-panel");
+        var errorPanel = document.getElementById("error-panel");
+        var errorBadge = document.getElementById("error-badge");
+        var errorTitle = document.getElementById("error-title");
+        var errorMessage = document.getElementById("error-message");
+        var errorTips = document.getElementById("error-tips");
+        var errorDemoBtn = document.getElementById("error-demo-btn");
+        var camStatus = document.getElementById("camera-status");
+        if (startPanel && errorPanel) {
+          startPanel.classList.add("is-hidden");
+          errorPanel.classList.add("is-visible");
+          errorBadge.textContent = "Local Server Required";
+          errorTitle.textContent = "Open via localhost instead of file://";
+          errorMessage.textContent =
+            "Browsers block ES modules, webcam access, and MediaPipe WebAssembly when index.html is opened directly from disk (file://).";
+          errorTips.innerHTML =
+            "Start a quick local web server in this folder:<br />" +
+            "&bull; Python: <code>python3 -m http.server 8000</code> then open <code>http://localhost:8000</code><br />" +
+            "&bull; VS Code: Right-click <code>index.html</code> &rarr; <strong>Open with Live Server</strong>";
+          if (errorDemoBtn) {
+            errorDemoBtn.style.display = "none";
+          }
+          if (camStatus) {
+            camStatus.textContent = "Needs localhost";
+            camStatus.classList.add("is-error");
+          }
+        }
+      }
+    })();
+  </script>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

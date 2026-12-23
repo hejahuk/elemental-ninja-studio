@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="bg-grad" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#1A1626" />
+      <stop offset="100%" stop-color="#0B0B0F" />
+    </radialGradient>
+    <radialGradient id="aura-grad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#7C3AED" stop-opacity="0.45" />
+      <stop offset="65%" stop-color="#38BDF8" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#0B0B0F" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="iris-grad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF5555" />
+      <stop offset="68%" stop-color="#EF4444" />
+      <stop offset="100%" stop-color="#991B1B" />
+    </radialGradient>
+  </defs>
+
+  <!-- Dark studio rounded backdrop -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg-grad)" stroke="#7C3AED" stroke-opacity="0.45" stroke-width="1.5" />
+
+  <!-- Subtle chakra ambient glow -->
+  <circle cx="32" cy="32" r="27" fill="url(#aura-grad)" />
+
+  <!-- Outer violet chakra ring -->
+  <circle cx="32" cy="32" r="22.5" fill="none" stroke="#7C3AED" stroke-width="2" stroke-opacity="0.7" />
+
+  <!-- Swirling cyan Rasengan chakra arcs -->
+  <path d="M 14.5 19.5 A 22.5 22.5 0 0 1 44.5 13.2" fill="none" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round" />
+  <path d="M 49.5 44.5 A 22.5 22.5 0 0 1 19.5 50.8" fill="none" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round" />
+  <circle cx="48.5" cy="17.5" r="2" fill="#38BDF8" />
+  <circle cx="15.5" cy="46.5" r="1.8" fill="#7C3AED" />
+
+  <!-- Inner Sharingan / Mangekyo eye -->
+  <g transform="translate(32 32)">
+    <circle cx="0" cy="0" r="14.2" fill="url(#iris-grad)" stroke="#0B0B0F" stroke-width="1.8" />
+    <circle cx="0" cy="0" r="14.2" fill="none" stroke="#EF4444" stroke-opacity="0.55" stroke-width="1" />
+    <circle cx="0" cy="0" r="9.2" fill="none" stroke="#0B0B0F" stroke-width="1.1" stroke-opacity="0.7" />
+
+    <!-- Three curved Mangekyo blades -->
+    <g fill="#0B0B0F">
+      <path d="M 0 -3.2 C 3.8 -5.2 6.8 -9.2 4.6 -13.4 C 1.2 -12.6 -2.4 -9.4 -2.2 -3.2 Z" />
+      <path d="M 0 -3.2 C 3.8 -5.2 6.8 -9.2 4.6 -13.4 C 1.2 -12.6 -2.4 -9.4 -2.2 -3.2 Z" transform="rotate(120)" />
+      <path d="M 0 -3.2 C 3.8 -5.2 6.8 -9.2 4.6 -13.4 C 1.2 -12.6 -2.4 -9.4 -2.2 -3.2 Z" transform="rotate(240)" />
+    </g>
+
+    <!-- Center pupil ring + crimson core -->
+    <circle cx="0" cy="0" r="4.2" fill="#0B0B0F" />
+    <circle cx="0" cy="0" r="1.8" fill="#EF4444" />
+  </g>
+</svg>
