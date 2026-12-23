@@ -10,6 +10,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, lerp, randRange, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 const SLASH_SPEED_THRESHOLD = 280;
@@ -70,7 +71,7 @@ function getSpritesForPalette(pal) {
   const key = `${pal.core.join(",")}|${pal.primary.join(",")}|${pal.outer.join(",")}`;
   let entry = spriteCache.get(key);
   if (!entry) {
-    if (spriteCache.size > 10) spriteCache.clear();
+    if (spriteCache.size > 24) spriteCache.clear();
     entry = {
       halo: createRadialSprite(128, [
         [0.0, rgba(pal.core, 0.52)],
@@ -100,6 +101,8 @@ export function createWindInstance() {
   let wispAcc = 0;
   let slashCooldown = 0;
   let flareBoost = 0;
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   function ensureRibbons(count) {
     const cap = Math.max(3, count);
@@ -143,6 +146,7 @@ export function createWindInstance() {
       pullSpeed: randRange(65, 125) * scale,
       angSpeed: randRange(4.4, 8.6),
       tiltY: randRange(0.55, 0.92),
+      yOffset: 0,
       size: randRange(3.2, 7.2) * scale,
       isLeaf: Math.random() < 0.36,
       rot: randRange(0, Math.PI * 2),
@@ -189,6 +193,8 @@ export function createWindInstance() {
       wispAcc = 0;
       slashCooldown = 0;
       flareBoost = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
     hasLiveVisuals(intensity) {
@@ -221,14 +227,18 @@ export function createWindInstance() {
       spawnWindSlash(anchor, dirVel, lastScale, maxSlashes);
     },
 
-    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium) {
+    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium, meta = null, theme = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
+      const mods = resolveEffectModifiers(meta, theme || (meta && meta.theme), lastVoiceBoost, lastBuilder);
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
 
-      ensureRibbons(q.windRibbons ?? q.rasenganArcs ?? 6);
-      const maxWisps = q.windMaxWisps ?? q.fireMaxSparks ?? 44;
+      const targetRibbons = scaleParticleCap(q.windRibbons ?? q.rasenganArcs ?? 6, mods.densityMult, 3, 14);
+      const maxWisps = scaleParticleCap(q.windMaxWisps ?? q.fireMaxSparks ?? 44, mods.densityMult, 10, 140);
       const maxSlashes = q.windMaxSlashes ?? 12;
 
+      ensureRibbons(targetRibbons);
       if (wisps.length > maxWisps) wisps.splice(0, wisps.length - maxWisps);
       if (slashes.length > maxSlashes) slashes.splice(0, slashes.length - maxSlashes);
 
@@ -252,32 +262,35 @@ export function createWindInstance() {
       flareBoost = Math.max(0, flareBoost - dt * 2.5);
       slashCooldown = Math.max(0, slashCooldown - dt);
 
+      const scale = lastScale * mods.scaleBoost;
       const speed = Math.hypot(smoothVel.x, smoothVel.y);
 
       // Fling outward wind-slash crescents on fast hand swipes
       if (isActive && anchor.valid && intensity > 0.3 && speed > SLASH_SPEED_THRESHOLD * lastScale && slashCooldown <= 0) {
-        spawnWindSlash(anchor, smoothVel, lastScale, maxSlashes);
+        spawnWindSlash(anchor, smoothVel, scale, maxSlashes);
         slashCooldown = 0.16;
       }
 
       if (isActive && anchor.valid && intensity > 0.08) {
-        const rate = (q.windWispRate ?? 32) * intensity;
+        const rate = (q.windWispRate ?? 32) * intensity * mods.densityMult;
         wispAcc += rate * dt;
         let count = Math.min(Math.floor(wispAcc), maxWisps);
         wispAcc = Math.max(0, wispAcc - Math.floor(wispAcc));
         while (count-- > 0) {
-          spawnWisp(lastScale, maxWisps);
+          spawnWisp(scale, maxWisps);
         }
       }
 
       // Update inward-spiraling dust/leaf wisps
+      const gravDrift = (mods.gravityMult - 1) * 48 * scale;
       for (let i = wisps.length - 1; i >= 0; i--) {
         const w = wisps[i];
         w.age += dt;
-        w.radius = Math.max(4 * lastScale, w.radius - w.pullSpeed * dt);
-        w.angle += w.angSpeed * (1 + (60 * lastScale) / (w.radius + 16)) * dt;
-        w.rot += w.vRot * dt;
-        if (w.age >= w.life || w.radius <= 6 * lastScale) {
+        w.radius = Math.max(4 * scale, w.radius - w.pullSpeed * dt);
+        w.angle += w.angSpeed * mods.swirlMult * (1 + (60 * scale) / (w.radius + 16)) * dt;
+        w.rot += w.vRot * mods.swirlMult * dt;
+        w.yOffset = (w.yOffset || 0) + gravDrift * dt;
+        if (w.age >= w.life || w.radius <= 6 * scale) {
           wisps.splice(i, 1);
         }
       }
@@ -294,30 +307,34 @@ export function createWindInstance() {
         sl.y += sl.vy * dt;
         sl.vx *= Math.exp(-2.1 * dt);
         sl.vy *= Math.exp(-2.1 * dt);
-        sl.radius += 58 * lastScale * dt;
+        sl.radius += 58 * scale * dt;
       }
     },
 
-    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null) {
+    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null, meta = null) {
       if (!anchor.valid && wisps.length === 0 && slashes.length === 0) return;
 
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
       const pal = resolvePalette(theme);
       const sprites = getSpritesForPalette(pal);
-      const scale = lastScale;
+      const scale = lastScale * mods.scaleBoost;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
       const ax = anchor.x;
       const ay = anchor.y;
 
       ctx.save();
 
       if (anchor.valid && intensity > 0.01) {
-        const pulse = 1 + 0.06 * Math.sin(time * 8.4) + flareBoost * 0.25;
+        const pulse = 1 + 0.06 * Math.sin(time * 8.4 * swirlMult) + flareBoost * 0.25;
 
         // 1. Soft translucent emerald-white vortex halo
         if (sprites.halo) {
           ctx.save();
           ctx.globalCompositeOperation = "screen";
-          const haloR = 96 * scale * pulse * (0.65 + 0.35 * intensity);
-          ctx.globalAlpha = clamp(intensity * 0.72, 0, 1);
+          const haloR = 96 * scale * pulse * (0.65 + 0.35 * intensity) * clamp(0.68 + 0.32 * glowMult, 0.55, 1.8);
+          ctx.globalAlpha = clamp(intensity * 0.72 * glowMult, 0, 1);
           ctx.drawImage(sprites.halo, ax - haloR, ay - haloR, haloR * 2, haloR * 2);
           ctx.restore();
         }
@@ -329,12 +346,12 @@ export function createWindInstance() {
 
         for (let i = 0; i < ribbons.length; i++) {
           const rb = ribbons[i];
-          const startAngle = rb.baseAngle + time * rb.speed;
+          const startAngle = rb.baseAngle + time * rb.speed * swirlMult;
           const segs = 22;
 
           ctx.save();
           ctx.translate(ax, ay);
-          ctx.rotate(rb.tilt + Math.sin(time * 2.1 + i) * 0.14);
+          ctx.rotate(rb.tilt + Math.sin(time * 2.1 * swirlMult + i) * 0.14);
 
           // Outer translucent emerald wind ribbon
           ctx.beginPath();
@@ -348,7 +365,7 @@ export function createWindInstance() {
             else ctx.lineTo(px, py);
           }
 
-          const baseAlpha = intensity * (rb.isBright ? 0.62 : 0.44);
+          const baseAlpha = clamp(intensity * (rb.isBright ? 0.62 : 0.44) * glowMult, 0, 1);
           ctx.strokeStyle = rb.isBright
             ? rgba(pal.primary, baseAlpha)
             : rgba(pal.secondary, baseAlpha);
@@ -356,7 +373,7 @@ export function createWindInstance() {
           ctx.stroke();
 
           // Crisp inner white air-current highlight
-          ctx.strokeStyle = rgba(pal.core, baseAlpha * 0.92);
+          ctx.strokeStyle = rgba(pal.core, clamp(baseAlpha * 0.92, 0, 1));
           ctx.lineWidth = Math.max(1.0, rb.width * scale * 0.48);
           ctx.stroke();
 
@@ -364,10 +381,10 @@ export function createWindInstance() {
         }
 
         // Swirling inner vortex eye ring
-        ctx.strokeStyle = rgba(pal.core, clamp(intensity * 0.52, 0, 1));
+        ctx.strokeStyle = rgba(pal.core, clamp(intensity * 0.52 * glowMult, 0, 1));
         ctx.lineWidth = 1.6 * scale;
         ctx.beginPath();
-        ctx.arc(ax, ay, 18 * scale * pulse, time * 7.5, time * 7.5 + Math.PI * 1.45);
+        ctx.arc(ax, ay, 18 * scale * pulse, time * 7.5 * swirlMult, time * 7.5 * swirlMult + Math.PI * 1.45);
         ctx.stroke();
         ctx.restore();
 
@@ -377,7 +394,7 @@ export function createWindInstance() {
           const t = w.age / w.life;
           const alpha = (t < 0.18 ? t / 0.18 : Math.pow(1 - (t - 0.18) / 0.82, 1.1)) * clamp(intensity + 0.25, 0, 1);
           const wx = ax + Math.cos(w.angle) * w.radius;
-          const wy = ay + Math.sin(w.angle) * w.radius * w.tiltY;
+          const wy = ay + Math.sin(w.angle) * w.radius * w.tiltY + (w.yOffset || 0);
 
           if (w.isLeaf) {
             ctx.save();
@@ -403,7 +420,7 @@ export function createWindInstance() {
           } else if (sprites.mote) {
             ctx.save();
             ctx.globalCompositeOperation = "lighter";
-            ctx.globalAlpha = clamp(alpha * 0.82, 0, 1);
+            ctx.globalAlpha = clamp(alpha * 0.82 * glowMult, 0, 1);
             const mr = w.size * 1.6;
             ctx.drawImage(sprites.mote, wx - mr, wy - mr, mr * 2, mr * 2);
             ctx.restore();
@@ -422,7 +439,7 @@ export function createWindInstance() {
         ctx.save();
         ctx.translate(sl.x, sl.y);
         ctx.rotate(sl.angle);
-        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.globalAlpha = clamp(alpha * clamp(glowMult * 0.6 + 0.4, 0.6, 1.3), 0, 1);
 
         const r = sl.radius;
         const halfSpan = sl.arcSpan * 0.5;

@@ -7,7 +7,7 @@
  * face eye-tracking target rings + Byakugan temple anchors + mouth jawOpen %.
  *
  * Includes smart badge layout that staggers Hand 1 & Hand 2 pills and clamps
- * them safely above the Demo scene bar and floating toolbar (`canvasH - 144`)
+ * them safely above the floating bottom toolbar (`canvasH - 108`)
  * so debug labels never overlap each other or UI controls.
  * ============================================================================
  */
@@ -34,9 +34,18 @@ const FUSION_DEBUG_LABELS = {
  * @param {object} faceState Persistent face state from `createFaceState()`
  * @param {object} settings Current studio settings (`eyeTriggerDistance`, etc.)
  * @param {{ width: number, height: number }} [viewSize] Optional CSS viewport dimensions
- * @param {{ activeFusion?: string|null, fusionLabel?: string|null }} [comboInfo] Optional active fusion state
+ * @param {{ activeFusion?: string|null, fusionLabel?: string|null, voiceBoost?: number, micEnabled?: boolean }} [comboInfo] Optional active fusion state
+ * @param {{ voiceBoost?: number, micBoost?: number, micEnabled?: boolean, isShouting?: boolean }} [extraInfo] Optional v3 telemetry (e.g. mic boost)
  */
-export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = null, comboInfo = null) {
+export function drawDebugOverlay(
+  ctx,
+  slots,
+  faceState,
+  settings,
+  viewSize = null,
+  comboInfo = null,
+  extraInfo = null
+) {
   ctx.save();
 
   // Derive CSS viewport dimensions cleanly even when `viewSize` is omitted
@@ -144,7 +153,7 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
       const jw = ctx.measureText(jawText).width + 14;
       const jh = 19;
       const jx = clamp(mouth.center.x, jw * 0.5 + 10, Math.max(jw * 0.5 + 10, canvasW - jw * 0.5 - 10));
-      const jy = clamp(mouth.lowerLip.y + 18, 68, Math.max(72, canvasH - 144));
+      const jy = clamp(mouth.lowerLip.y + 18, 68, Math.max(72, canvasH - 108));
 
       ctx.fillStyle = mouth.fireBreathActive ? "rgba(124, 45, 18, 0.90)" : "rgba(11, 11, 15, 0.84)";
       ctx.strokeStyle = mouth.fireBreathActive ? "#fb923c" : "rgba(251, 191, 36, 0.6)";
@@ -163,6 +172,42 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
       ctx.textBaseline = "middle";
       ctx.fillText(jawText, jx, jy + 0.5);
     }
+  }
+
+  // 1b. Subtle upper-body torso / shoulder & chest guide line (for Susanoo & Tailed-Beast Cloak lock)
+  if (faceState && faceState.torso && faceState.torso.valid) {
+    const t = faceState.torso;
+    ctx.save();
+    ctx.strokeStyle = "rgba(167, 139, 250, 0.44)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(t.leftShoulder.x, t.leftShoulder.y);
+    ctx.lineTo(t.rightShoulder.x, t.rightShoulder.y);
+    ctx.moveTo(t.neck.x, t.neck.y);
+    ctx.lineTo(t.leftShoulder.x, t.leftShoulder.y);
+    ctx.moveTo(t.neck.x, t.neck.y);
+    ctx.lineTo(t.rightShoulder.x, t.rightShoulder.y);
+    ctx.moveTo(t.neck.x, t.neck.y);
+    ctx.lineTo(t.chestCenter.x, t.chestCenter.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const torsoPts = [t.neck, t.leftShoulder, t.rightShoulder, t.chestCenter];
+    ctx.fillStyle = "rgba(192, 132, 252, 0.78)";
+    for (const pt of torsoPts) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "rgba(216, 180, 254, 0.85)";
+    ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const torsoLabelY = clamp(t.chestCenter.y + 13, 68, Math.max(72, canvasH - 108));
+    ctx.fillText("TORSO", t.chestCenter.x, torsoLabelY);
+    ctx.restore();
   }
 
   // 2. Active Elemental Fusion Debug Pill (top-center, safely below status header)
@@ -193,7 +238,7 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
     ctx.fillText(fusionText, fx, fy + 0.5);
   }
 
-  // 3. Both hands' 21 numbered dots, bones, and palm normal arrows
+  // 3. Both hands' 21 numbered dots, bones, palm normal arrows, and optional PINCH marker
   const slotColors = ["#a78bfa", "#38bdf8"];
   const pendingPills = [];
 
@@ -257,8 +302,56 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
       ctx.fillText(String(i), pt.x, pt.y + 0.5);
     }
 
-    // Prepare slot debug pill layout (staggered and safely clamped above demo bar & bottom toolbar)
+    // Pinch Calligraphy marker (`PINCH`) when thumb (4) + index (8) pinch tightly
+    if (slot.isPinching) {
+      const pp =
+        slot.pinchPoint && Number.isFinite(slot.pinchPoint.x) && Number.isFinite(slot.pinchPoint.y)
+          ? slot.pinchPoint
+          : { x: (pts[4].x + pts[8].x) * 0.5, y: (pts[4].y + pts[8].y) * 0.5 };
+      const ringR = 13 + clamp(slot.pinchStrength || 0.5, 0, 1) * 4;
+
+      ctx.strokeStyle = "#f472b6";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pp.x, pp.y, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = "#fdf2f8";
+      ctx.beginPath();
+      ctx.arc(pp.x, pp.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.font = '700 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      const pTag = "PINCH";
+      const pw = ctx.measureText(pTag).width + 12;
+      const ph = 18;
+      const px = clamp(pp.x, pw * 0.5 + 8, Math.max(pw * 0.5 + 8, canvasW - pw * 0.5 - 8));
+      const py = clamp(pp.y - ringR - 12, 68, Math.max(72, canvasH - 108));
+      ctx.fillStyle = "rgba(80, 7, 36, 0.92)";
+      ctx.strokeStyle = "#f472b6";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(px - pw * 0.5, py - ph * 0.5, pw, ph, 999);
+      } else {
+        ctx.rect(px - pw * 0.5, py - ph * 0.5, pw, ph);
+      }
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#fbcfe8";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(pTag, px, py + 0.5);
+    }
+
+    // Prepare slot debug pill layout (staggered and safely clamped above floating bottom toolbar)
     const tags = [];
+    if (slot.isPinching) {
+      tags.push("PINCH");
+    }
+    if (slot.openFlick || (slot.openFlickCooldown || 0) > 0.35) {
+      tags.push("FLICK");
+    }
     if ((slot.punchImpulse || 0) > 0.12 || slot.punchTriggered) {
       tags.push(`PUNCH ${Math.round(clamp(slot.punchImpulse || 1, 0, 1) * 100)}%`);
     }
@@ -271,8 +364,8 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
     const tw = ctx.measureText(label).width + 16;
     const th = 22;
 
-    // Keep safely clear of top status bar (y >= 68), Demo scene bar, and bottom floating toolbar (y <= canvasH - 144)
-    const maxSafeY = Math.max(72, canvasH - 144);
+    // Keep safely clear of top status bar (y >= 68) and bottom floating toolbar (y <= canvasH - 108)
+    const maxSafeY = Math.max(72, canvasH - 108);
     const preferredY = pts[0].y + 26 + slotIndex * 6;
     const clampedY = clamp(Math.min(preferredY, maxSafeY), 68, maxSafeY);
     const clampedX = clamp(pts[0].x, tw * 0.5 + 12, Math.max(tw * 0.5 + 12, canvasW - tw * 0.5 - 12));
@@ -345,6 +438,58 @@ export function drawDebugOverlay(ctx, slots, faceState, settings, viewSize = nul
 
     ctx.fillStyle = "#f4f4f8";
     ctx.fillText(pill.label, pill.x, pill.y + 0.5);
+  }
+
+  // 6. Optional Mic Boost % debug pill cleanly above floating bottom toolbar (`canvasH - 108`)
+  const rawVoiceBoost =
+    extraInfo && typeof extraInfo.voiceBoost === "number"
+      ? extraInfo.voiceBoost
+      : extraInfo && typeof extraInfo.micBoost === "number"
+        ? extraInfo.micBoost
+        : comboInfo && typeof comboInfo.voiceBoost === "number"
+          ? comboInfo.voiceBoost
+          : comboInfo && typeof comboInfo.micBoost === "number"
+            ? comboInfo.micBoost
+            : null;
+  const micActive = Boolean(
+    (extraInfo && (extraInfo.micEnabled || extraInfo.isShouting)) ||
+      (comboInfo && comboInfo.micEnabled) ||
+      (typeof rawVoiceBoost === "number" && rawVoiceBoost > 0.005)
+  );
+
+  if (micActive) {
+    const boostPct = Math.round(clamp(rawVoiceBoost || 0, 0, 1) * 100);
+    const isShouting = Boolean((extraInfo && extraInfo.isShouting) || boostPct >= 55);
+    const micText = isShouting ? `Mic Boost ${boostPct}% · SHOUT!` : `Mic Boost ${boostPct}%`;
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    const mw = ctx.measureText(micText).width + 18;
+    const mh = 22;
+    const maxSafeY = Math.max(72, canvasH - 108);
+    const mx = clamp(canvasW - mw * 0.5 - 16, mw * 0.5 + 12, Math.max(mw * 0.5 + 12, canvasW - mw * 0.5 - 12));
+    let my = maxSafeY;
+
+    for (const pill of pendingPills) {
+      if (Math.abs(mx - pill.x) < (mw + pill.tw) * 0.5 + 10 && Math.abs(my - pill.y) < 28) {
+        my = clamp(my - 28, 68, maxSafeY);
+      }
+    }
+
+    ctx.fillStyle = isShouting ? "rgba(124, 45, 18, 0.92)" : "rgba(11, 11, 15, 0.90)";
+    ctx.strokeStyle = isShouting ? "#fb923c" : "#22d3ee";
+    ctx.lineWidth = isShouting ? 1.5 : 1.2;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(mx - mw * 0.5, my - mh * 0.5, mw, mh, 999);
+    } else {
+      ctx.rect(mx - mw * 0.5, my - mh * 0.5, mw, mh);
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isShouting ? "#ffedd5" : "#cffafe";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(micText, mx, my + 0.5);
   }
 
   ctx.restore();

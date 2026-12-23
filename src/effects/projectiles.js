@@ -13,6 +13,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, lerp, randRange, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 
@@ -79,7 +80,7 @@ function getProjectileSprites(pal) {
   const key = `${pal.core.join(",")}|${pal.primary.join(",")}|${pal.secondary.join(",")}`;
   let entry = spriteCache.get(key);
   if (!entry) {
-    if (spriteCache.size > 16) spriteCache.clear();
+    if (spriteCache.size > 28) spriteCache.clear();
     entry = {
       glow: createRadialSprite(96, [
         [0.0, rgba(pal.core, 0.98)],
@@ -139,6 +140,9 @@ export function createProjectileSystem() {
   const projectiles = [];
   const trails = [];
   const bursts = [];
+  let nextId = 1;
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   function spawnTrailParticle(proj, maxTrails) {
     if (maxTrails <= 0) return;
@@ -227,6 +231,24 @@ export function createProjectileSystem() {
       return projectiles.length;
     },
 
+    /** Returns live projectiles array for Arcade hit detection (`arcade.js`). */
+    getProjectiles() {
+      return projectiles;
+    },
+
+    /** Detonates and removes a projectile by ID or reference (e.g. on Arcade target hit). */
+    consumeProjectile(idOrProj) {
+      const idx =
+        typeof idOrProj === "number"
+          ? projectiles.findIndex((p) => p.id === idOrProj)
+          : projectiles.indexOf(idOrProj);
+      if (idx < 0) return false;
+      const p = projectiles[idx];
+      spawnSparkBurst(p.x, p.y, p.type, p.scale * 1.1, p.theme, 18, true, 90);
+      projectiles.splice(idx, 1);
+      return true;
+    },
+
     hasLiveVisuals() {
       return projectiles.length > 0 || trails.length > 0 || bursts.length > 0;
     },
@@ -235,14 +257,27 @@ export function createProjectileSystem() {
       projectiles.length = 0;
       trails.length = 0;
       bursts.length = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
-    spawn({ type = "fire", x = 0, y = 0, vx = 520, vy = -120, scale = 1, theme = null } = {}) {
+    spawn({
+      type = "fire",
+      x = 0,
+      y = 0,
+      vx = 520,
+      vy = -120,
+      scale = 1,
+      theme = null,
+      voiceBoost = 0,
+      builder = null,
+    } = {}) {
       const maxActive = 10;
       while (projectiles.length >= maxActive) projectiles.shift();
 
+      const mods = resolveEffectModifiers({ voiceBoost, builder }, theme, lastVoiceBoost, lastBuilder);
       const normType = type === "rasengan" ? "rasengan" : "fire";
-      const safeScale = clamp(scale || 1, 0.45, 2.2);
+      const safeScale = clamp((scale || 1) * mods.scaleBoost, 0.45, 2.8);
       const rawSpeed = Math.hypot(vx, vy);
       let lvX = vx;
       let lvY = vy;
@@ -253,6 +288,7 @@ export function createProjectileSystem() {
       }
 
       projectiles.push({
+        id: nextId++,
         type: normType,
         x,
         y,
@@ -269,7 +305,7 @@ export function createProjectileSystem() {
       });
 
       // Launch flash burst
-      spawnSparkBurst(x, y, normType, safeScale * 0.7, theme, 8, false, 60);
+      spawnSparkBurst(x, y, normType, safeScale * 0.7, theme, Math.round(8 * mods.densityMult), false, 80);
     },
 
     update(
@@ -278,11 +314,17 @@ export function createProjectileSystem() {
       quality = QUALITY_PRESETS.medium,
       bounds = { width: 1280, height: 720 },
       activeWaterBridges = null,
-      onSteamExplosion = null
+      onSteamExplosion = null,
+      meta = null
     ) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
-      const maxTrails = q.projectileMaxTrail ?? q.projectileMaxTrails ?? Math.max(48, (q.fireMaxFlames || 84) + 20);
+      const mods = resolveEffectModifiers(meta, meta && meta.theme, lastVoiceBoost, lastBuilder);
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
+
+      const baseTrails = q.projectileMaxTrail ?? q.projectileMaxTrails ?? Math.max(48, (q.fireMaxFlames || 84) + 20);
+      const maxTrails = scaleParticleCap(baseTrails, mods.densityMult, 16, 220);
       const width = bounds && bounds.width > 0 ? bounds.width : 1280;
       const height = bounds && bounds.height > 0 ? bounds.height : 720;
 
@@ -295,14 +337,14 @@ export function createProjectileSystem() {
       for (let i = projectiles.length - 1; i >= 0; i--) {
         const p = projectiles[i];
         p.age += dt;
-        p.spin += (p.type === "rasengan" ? 16 : 9) * dt;
+        p.spin += (p.type === "rasengan" ? 16 : 9) * mods.swirlMult * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
 
         // Emit rich flight trail
-        const trailRate = p.type === "fire" ? 58 : 42;
+        const trailRate = (p.type === "fire" ? 58 : 42) * mods.densityMult;
         p.trailAcc += trailRate * dt;
-        let tCount = Math.min(Math.floor(p.trailAcc), 6);
+        let tCount = Math.min(Math.floor(p.trailAcc), 8);
         p.trailAcc = Math.max(0, p.trailAcc - Math.floor(p.trailAcc));
         while (tCount-- > 0) {
           spawnTrailParticle(p, maxTrails);
@@ -383,7 +425,7 @@ export function createProjectileSystem() {
         tr.vx *= Math.exp(-2.8 * dt);
         tr.vy *= Math.exp(-2.8 * dt);
         if (tr.kind === "smoke" || tr.kind === "flame") {
-          tr.vy -= 42 * dt;
+          tr.vy -= 42 * mods.gravityMult * dt;
         }
       }
 
@@ -400,8 +442,13 @@ export function createProjectileSystem() {
       }
     },
 
-    draw(ctx, time, theme = null) {
+    draw(ctx, time, theme = null, meta = null) {
       if (projectiles.length === 0 && trails.length === 0 && bursts.length === 0) return;
+
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
 
       ctx.save();
 
@@ -430,7 +477,7 @@ export function createProjectileSystem() {
             const r = tr.size * lerp(1.05, 0.35, t);
             ctx.save();
             ctx.globalCompositeOperation = "lighter";
-            ctx.globalAlpha = clamp(alpha * 0.86, 0, 1);
+            ctx.globalAlpha = clamp(alpha * 0.86 * clamp(glowMult * 0.7 + 0.3, 0.6, 1.35), 0, 1);
             ctx.drawImage(sprites.puff, tr.x - r, tr.y - r, r * 2, r * 2);
             ctx.restore();
           }
@@ -445,7 +492,7 @@ export function createProjectileSystem() {
         } else if (tr.kind === "wind_streak") {
           ctx.save();
           ctx.globalCompositeOperation = "lighter";
-          ctx.strokeStyle = rgba(pal.primary, alpha * 0.82);
+          ctx.strokeStyle = rgba(pal.primary, clamp(alpha * 0.82 * glowMult, 0, 1));
           ctx.lineWidth = Math.max(1.2, 2.4 * (1 - t * 0.5));
           ctx.lineCap = "round";
           const len = tr.size * (1 - t * 0.35);
@@ -470,7 +517,7 @@ export function createProjectileSystem() {
         if (p.type === "fire") {
           const pal = resolveEffectPalette(effTheme, "fire", DEFAULT_FIRE_PAL);
           const sprites = getProjectileSprites(pal);
-          const r = p.radius * (1 + 0.08 * Math.sin(time * 24 + i));
+          const r = p.radius * (1 + 0.08 * Math.sin(time * 24 * swirlMult + i));
 
           // Trailing comet tail
           ctx.save();
@@ -486,7 +533,7 @@ export function createProjectileSystem() {
           ctx.fillStyle = tailGrad;
           ctx.beginPath();
           ctx.moveTo(r * 0.9, 0);
-          ctx.quadraticCurveTo(0, -r * 0.95, -tailLen, Math.sin(time * 26 + i) * r * 0.35);
+          ctx.quadraticCurveTo(0, -r * 0.95, -tailLen, Math.sin(time * 26 * swirlMult + i) * r * 0.35);
           ctx.quadraticCurveTo(0, r * 0.95, r * 0.9, 0);
           ctx.closePath();
           ctx.fill();
@@ -494,8 +541,8 @@ export function createProjectileSystem() {
 
           // Fiery glowing head
           if (sprites.glow) {
-            const glowR = r * 2.1;
-            ctx.globalAlpha = 0.96;
+            const glowR = r * 2.1 * clamp(0.72 + 0.28 * glowMult, 0.6, 1.65);
+            ctx.globalAlpha = clamp(0.96 * glowMult, 0, 1);
             ctx.drawImage(sprites.glow, p.x - glowR, p.y - glowR, glowR * 2, glowR * 2);
           }
           ctx.fillStyle = rgba(pal.core, 0.95);
@@ -506,11 +553,11 @@ export function createProjectileSystem() {
           // Spinning launched Rasengan
           const pal = resolveEffectPalette(effTheme, "rasengan", DEFAULT_RASENGAN_PAL);
           const sprites = getProjectileSprites(pal);
-          const r = p.radius * (1 + 0.05 * Math.sin(time * 22 + i));
+          const r = p.radius * (1 + 0.05 * Math.sin(time * 22 * swirlMult + i));
 
           if (sprites.glow) {
-            const auraR = r * 2.15;
-            ctx.globalAlpha = 0.92;
+            const auraR = r * 2.15 * clamp(0.72 + 0.28 * glowMult, 0.6, 1.65);
+            ctx.globalAlpha = clamp(0.92 * glowMult, 0, 1);
             ctx.drawImage(sprites.glow, p.x - auraR, p.y - auraR, auraR * 2, auraR * 2);
           }
 
@@ -545,7 +592,7 @@ export function createProjectileSystem() {
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(ang);
-          ctx.strokeStyle = rgba(pal.primary, 0.55);
+          ctx.strokeStyle = rgba(pal.primary, clamp(0.55 * glowMult, 0, 1));
           ctx.lineWidth = 2.0 * p.scale;
           ctx.beginPath();
           ctx.arc(-r * 0.8, 0, r * 1.15, -0.75, 0.75);
@@ -571,11 +618,11 @@ export function createProjectileSystem() {
 
         if (bu.isExplosion && sprites.glow && t < 0.65) {
           const flR = bu.r * 1.1;
-          ctx.globalAlpha = clamp((1 - t / 0.65) * 0.75, 0, 1);
+          ctx.globalAlpha = clamp((1 - t / 0.65) * 0.75 * glowMult, 0, 1);
           ctx.drawImage(sprites.glow, bu.x - flR, bu.y - flR, flR * 2, flR * 2);
         }
 
-        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.globalAlpha = clamp(alpha * glowMult, 0, 1);
         ctx.strokeStyle = rgba(pal.core, alpha * 0.92);
         ctx.lineWidth = Math.max(1.2, (bu.isExplosion ? 6.5 : 3.2) * (1 - t * 0.65));
         ctx.beginPath();

@@ -19,6 +19,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, lerp, randRange, SPRITES, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 const IDLE_SPIN_RATE = 0.72;
@@ -80,6 +81,10 @@ export function createEyeEffectModule() {
     right: createEyeChannel(),
     left: createEyeChannel(),
   };
+
+  let mangekyoHoldSeconds = 0;
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   function resolveEyeStyleForSide(eyeStyle, key) {
     if (eyeStyle === "dual_split") {
@@ -595,10 +600,21 @@ export function createEyeEffectModule() {
       for (const key of ["right", "left"]) {
         channels[key] = createEyeChannel();
       }
+      mangekyoHoldSeconds = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
     isAnyActive() {
       return channels.right.intensity > 0.04 || channels.left.intensity > 0.04;
+    },
+
+    /**
+     * Continuous seconds that Mangekyo or Dual-Split has remained actively visible
+     * (used by `main.js` to auto-trigger Tsukuyomi World after 3.0 seconds).
+     */
+    getMangekyoHoldSeconds() {
+      return mangekyoHoldSeconds;
     },
 
     getStatusSummary(eyeStyle) {
@@ -640,9 +656,18 @@ export function createEyeEffectModule() {
       }
     },
 
-    update(rawDt, time, faceState, coveredEyes, settings, quality = QUALITY_PRESETS.medium, soundEngine) {
+    update(rawDt, time, faceState, coveredEyes, settings, quality = QUALITY_PRESETS.medium, soundEngine, meta = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
+      const mods = resolveEffectModifiers(
+        meta,
+        meta && meta.theme,
+        lastVoiceBoost,
+        (settings && settings.customBuilder) || lastBuilder
+      );
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
+
       const maxAmaterasu = Math.max(18, q.fireMaxFlames || 48);
 
       if (feathers.length > q.eyeMaxFeathers) {
@@ -769,8 +794,21 @@ export function createEyeEffectModule() {
           }
         }
 
-        const spinRate = IDLE_SPIN_RATE + ch.spinBoost * BURST_SPIN_RATE;
+        const spinRate = (IDLE_SPIN_RATE + ch.spinBoost * BURST_SPIN_RATE) * mods.swirlMult;
         ch.rotation += spinRate * dt;
+      }
+
+      // Track continuous active duration for Mangekyo / Dual-Split auto-Tsukuyomi trigger
+      const isMangekyoLive =
+        canAmaterasuStyle &&
+        (channels.right.intensity > 0.3 ||
+          channels.left.intensity > 0.3 ||
+          channels.right.covered ||
+          channels.left.covered);
+      if (isMangekyoLive) {
+        mangekyoHoldSeconds += dt;
+      } else {
+        mangekyoHoldSeconds = 0;
       }
 
       // Update drifting crow-feather silhouettes
@@ -781,7 +819,7 @@ export function createEyeEffectModule() {
           feathers.splice(i, 1);
           continue;
         }
-        f.vy += 28 * dt;
+        f.vy += 28 * mods.gravityMult * dt;
         f.vx *= Math.exp(-1.5 * dt);
         f.x += (f.vx + Math.sin(time * 5 + f.wobblePhase) * 28) * dt;
         f.y += f.vy * dt;
@@ -796,17 +834,25 @@ export function createEyeEffectModule() {
           amaterasuFlames.splice(i, 1);
           continue;
         }
-        af.vy -= 92 * dt;
+        af.vy -= 92 * mods.gravityMult * dt;
         af.vx *= Math.exp(-2.2 * dt);
-        af.x += (af.vx + Math.sin(time * 11 + af.seed) * af.wobbleAmp) * dt;
+        af.x += (af.vx + Math.sin(time * 11 * mods.swirlMult + af.seed) * af.wobbleAmp) * dt;
         af.y += af.vy * dt;
       }
 
-      return { amaterasuTriggered };
+      return { amaterasuTriggered, mangekyoHoldSeconds };
     },
 
-    draw(ctx, time, faceState, settings) {
+    draw(ctx, time, faceState, settings, theme = null, meta = null) {
       if (!faceState || !faceState.eyes) return;
+
+      const mods = resolveEffectModifiers(
+        meta,
+        theme,
+        lastVoiceBoost,
+        (settings && settings.customBuilder) || lastBuilder
+      );
+      const glowMult = mods.glowMult;
 
       for (const key of ["right", "left"]) {
         const ch = channels[key];
@@ -837,11 +883,11 @@ export function createEyeEffectModule() {
         // 1. Subtle outer aura / dramatic chakra light peeking around covered fingers
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
-        const pulse = 1 + 0.09 * Math.sin(time * 6.5) + ch.activateFlash * 0.48;
-        const auraR = (ch.covered ? eyeW * 1.45 : eyeW * 0.95) * pulse;
+        const pulse = 1 + 0.09 * Math.sin(time * 6.5) + ch.activateFlash * 0.48 + mods.voiceBoost * 0.2;
+        const auraR = (ch.covered ? eyeW * 1.45 : eyeW * 0.95) * pulse * clamp(0.75 + 0.25 * glowMult, 0.65, 1.55);
         const auraAlpha = ch.covered
-          ? clamp(ch.intensity * (0.68 + ch.activateFlash * 0.32), 0, 1)
-          : clamp(ch.intensity * (0.36 + ch.activateFlash * 0.45) * openScaleY, 0, 1);
+          ? clamp(ch.intensity * (0.68 + ch.activateFlash * 0.32) * glowMult, 0, 1)
+          : clamp(ch.intensity * (0.36 + ch.activateFlash * 0.45) * openScaleY * glowMult, 0, 1);
         if (glowCfg.sprite) {
           ctx.globalAlpha = auraAlpha;
           ctx.drawImage(glowCfg.sprite, cx - auraR, cy - auraR, auraR * 2, auraR * 2);
@@ -849,7 +895,7 @@ export function createEyeEffectModule() {
 
         // Extra radiant golden aura ring for Six Paths
         if (sideStyle === "six_paths" && !ch.covered && openScaleY > 0.15) {
-          ctx.strokeStyle = `rgba(255, 224, 92, ${clamp(ch.intensity * 0.58 * openScaleY, 0, 1)})`;
+          ctx.strokeStyle = `rgba(255, 224, 92, ${clamp(ch.intensity * 0.58 * openScaleY * glowMult, 0, 1)})`;
           ctx.lineWidth = Math.max(1.4, eyeW * 0.055);
           ctx.beginPath();
           ctx.arc(cx, cy, irisR * 1.42 * pulse, 0, Math.PI * 2);

@@ -11,6 +11,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, lerp, randRange, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 
@@ -201,6 +202,8 @@ export function createFusionComboModule() {
   let plasmaArcs = [];
   let arcTimer = 0;
   let emitAcc = { inferno: 0, storm: 0, frost: 0, plasma: 0 };
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   function spawnInfernoEmber(st, maxCount) {
     if (maxCount <= 0) return;
@@ -284,7 +287,7 @@ export function createFusionComboModule() {
   }
 
   function triggerShadowClonePoof(x, y, scale = 1) {
-    const s = clamp(scale || 1, 0.55, 2.2);
+    const s = clamp(scale || 1, 0.55, 2.6);
 
     // Crisp anime center white flash + radial speed burst
     while (poofFlashes.length >= 6) poofFlashes.shift();
@@ -318,11 +321,12 @@ export function createFusionComboModule() {
     }
   }
 
-  function rebuildFusionArcs() {
+  function rebuildFusionArcs(scaleBoost = 1) {
     stormArcs = [];
     if (states.storm.intensity > 0.05) {
       const st = states.storm;
-      const orbR = 54 * st.scale;
+      const sc = st.scale * scaleBoost;
+      const orbR = 54 * sc;
       for (let i = 0; i < 6; i++) {
         const a1 = randRange(0, Math.PI * 2);
         const isExternal = i < 3;
@@ -336,9 +340,9 @@ export function createFusionComboModule() {
             st.x + Math.cos(a2) * r2,
             st.y + Math.sin(a2) * r2,
             3,
-            16 * st.scale
+            16 * sc
           ),
-          width: randRange(1.3, 2.4) * st.scale,
+          width: randRange(1.3, 2.4) * sc,
         });
       }
     }
@@ -346,7 +350,8 @@ export function createFusionComboModule() {
     plasmaArcs = [];
     if (states.plasma.intensity > 0.05) {
       const st = states.plasma;
-      const coreR = 46 * st.scale;
+      const sc = st.scale * scaleBoost;
+      const coreR = 46 * sc;
       for (let i = 0; i < 7; i++) {
         const a = (i / 7) * Math.PI * 2 + randRange(-0.3, 0.3);
         const reach = coreR * randRange(1.5, 2.55);
@@ -357,9 +362,9 @@ export function createFusionComboModule() {
             st.x + Math.cos(a + randRange(-0.35, 0.35)) * reach,
             st.y + Math.sin(a + randRange(-0.35, 0.35)) * reach,
             3,
-            22 * st.scale
+            22 * sc
           ),
-          width: randRange(1.5, 2.8) * st.scale,
+          width: randRange(1.5, 2.8) * sc,
         });
       }
     }
@@ -420,12 +425,19 @@ export function createFusionComboModule() {
       stormArcs = [];
       plasmaArcs = [];
       arcTimer = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
-    update(rawDt, time, combos = null, quality = QUALITY_PRESETS.medium) {
+    update(rawDt, time, combos = null, quality = QUALITY_PRESETS.medium, meta = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
-      const maxParticles = q.comboMaxParticles ?? q.fusionMaxParticles ?? q.steamMaxPuffs ?? 48;
+      const mods = resolveEffectModifiers(meta, meta && meta.theme, lastVoiceBoost, lastBuilder);
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
+
+      const baseParticles = q.comboMaxParticles ?? q.fusionMaxParticles ?? q.steamMaxPuffs ?? 48;
+      const maxParticles = scaleParticleCap(baseParticles, mods.densityMult, 14, 180);
       const maxFlakes = Math.max(12, Math.round(maxParticles * 0.72));
 
       // Smoothly update each fusion's intensity and midpoint
@@ -445,40 +457,40 @@ export function createFusionComboModule() {
       // Auto-trigger Shadow Clone POOF if `combos.shadowCloneBurst` is present
       const burst = combos && (combos.shadowCloneBurst || (combos.shadowClone && combos.shadowClone.triggered ? combos.shadowClone : null));
       if (burst && typeof burst.x === "number" && typeof burst.y === "number") {
-        triggerShadowClonePoof(burst.x, burst.y, burst.scale || 1);
+        triggerShadowClonePoof(burst.x, burst.y, (burst.scale || 1) * mods.scaleBoost);
       }
 
-      // Regenerate jagged storm/plasma arcs at ~26 Hz
-      arcTimer -= dt;
+      // Regenerate jagged storm/plasma arcs at ~26 Hz (scaled by swirlScale)
+      arcTimer -= dt * mods.swirlMult;
       if (arcTimer <= 0) {
-        rebuildFusionArcs();
+        rebuildFusionArcs(mods.scaleBoost);
         arcTimer = 0.038;
       }
 
       // Emit fusion particles
       if (states.inferno.intensity > 0.08) {
-        emitAcc.inferno += 44 * states.inferno.intensity * dt;
+        emitAcc.inferno += 44 * states.inferno.intensity * mods.densityMult * dt;
         let c = Math.min(Math.floor(emitAcc.inferno), maxParticles);
         emitAcc.inferno = Math.max(0, emitAcc.inferno - Math.floor(emitAcc.inferno));
         while (c-- > 0) spawnInfernoEmber(states.inferno, maxParticles);
       }
 
       if (states.storm.intensity > 0.08) {
-        emitAcc.storm += 38 * states.storm.intensity * dt;
+        emitAcc.storm += 38 * states.storm.intensity * mods.densityMult * dt;
         let c = Math.min(Math.floor(emitAcc.storm), maxParticles);
         emitAcc.storm = Math.max(0, emitAcc.storm - Math.floor(emitAcc.storm));
         while (c-- > 0) spawnStormDrop(states.storm, maxParticles);
       }
 
       if (states.frost.intensity > 0.08) {
-        emitAcc.frost += 24 * states.frost.intensity * dt;
+        emitAcc.frost += 24 * states.frost.intensity * mods.densityMult * dt;
         let c = Math.min(Math.floor(emitAcc.frost), maxFlakes);
         emitAcc.frost = Math.max(0, emitAcc.frost - Math.floor(emitAcc.frost));
         while (c-- > 0) spawnFrostParticle(states.frost, maxFlakes, Math.round(maxParticles * 0.6));
       }
 
       if (states.plasma.intensity > 0.08) {
-        emitAcc.plasma += 48 * states.plasma.intensity * dt;
+        emitAcc.plasma += 48 * states.plasma.intensity * mods.densityMult * dt;
         let c = Math.min(Math.floor(emitAcc.plasma), maxParticles);
         emitAcc.plasma = Math.max(0, emitAcc.plasma - Math.floor(emitAcc.plasma));
         while (c-- > 0) spawnPlasmaSpark(states.plasma, maxParticles);
@@ -492,8 +504,8 @@ export function createFusionComboModule() {
           infernoEmbers.splice(i, 1);
           continue;
         }
-        e.height += e.riseSpeed * dt;
-        e.angle += e.angSpeed * dt;
+        e.height += e.riseSpeed * mods.gravityMult * dt;
+        e.angle += e.angSpeed * mods.swirlMult * dt;
       }
 
       // Step Storm Sphere orbiting droplets
@@ -504,10 +516,11 @@ export function createFusionComboModule() {
           stormDrops.splice(i, 1);
           continue;
         }
-        d.angle += d.speed * dt;
+        d.angle += d.speed * mods.swirlMult * dt;
       }
 
       // Step Frost snowflakes & mist
+      const flakeGrav = (mods.gravityMult - 1) * 44;
       for (let i = frostFlakes.length - 1; i >= 0; i--) {
         const fl = frostFlakes[i];
         fl.age += dt;
@@ -515,11 +528,12 @@ export function createFusionComboModule() {
           frostFlakes.splice(i, 1);
           continue;
         }
+        fl.vy += flakeGrav * dt;
         fl.vx *= Math.exp(-1.1 * dt);
         fl.vy *= Math.exp(-0.9 * dt);
-        fl.x += (fl.vx + Math.sin(time * 3.5 + fl.rot) * 18) * dt;
+        fl.x += (fl.vx + Math.sin(time * 3.5 * mods.swirlMult + fl.rot) * 18) * dt;
         fl.y += fl.vy * dt;
-        fl.rot += fl.vRot * dt;
+        fl.rot += fl.vRot * mods.swirlMult * dt;
       }
       for (let i = frostMists.length - 1; i >= 0; i--) {
         const m = frostMists[i];
@@ -572,12 +586,20 @@ export function createFusionComboModule() {
       }
     },
 
-    draw(ctx, time, theme = null) {
+    draw(ctx, time, theme = null, meta = null) {
       if (!this.hasLiveVisuals()) return;
+
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
+      const scaleBoost = mods.scaleBoost;
 
       const fireTint = theme && theme.fire ? parseRgb(theme.fire.primary || theme.fire.mid, [255, 148, 32]) : [255, 148, 32];
       const windTint = theme && theme.wind ? parseRgb(theme.wind.primary || theme.wind.mid, [110, 245, 198]) : [110, 245, 198];
       const lightTint = theme && theme.lightning ? parseRgb(theme.lightning.primary || theme.lightning.mid, [96, 212, 255]) : [96, 212, 255];
+      const fistTint = theme && theme.fist ? parseRgb(theme.fist.primary || theme.fist.mid, [244, 72, 232]) : [244, 72, 232];
+      const isHueShifted = Boolean(theme && theme._hueShifted);
 
       ctx.save();
 
@@ -587,8 +609,8 @@ export function createFusionComboModule() {
       if (states.inferno.intensity > 0.01 || infernoEmbers.length > 0) {
         const st = states.inferno;
         const inten = st.intensity;
-        const sc = st.scale;
-        const infernoWarm = blendRgb([255, 154, 28], fireTint, 0.35);
+        const sc = st.scale * scaleBoost;
+        const infernoWarm = blendRgb([255, 154, 28], fireTint, isHueShifted ? 0.85 : 0.35);
 
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
@@ -596,8 +618,8 @@ export function createFusionComboModule() {
         if (inten > 0.01) {
           // Towering amber-orange glow column
           if (FUSION_SPRITES.infernoGlow) {
-            const gR = 128 * sc * (0.65 + 0.35 * inten);
-            ctx.globalAlpha = clamp(inten * 0.72, 0, 1);
+            const gR = 128 * sc * (0.65 + 0.35 * inten) * clamp(0.7 + 0.3 * glowMult, 0.6, 1.7);
+            ctx.globalAlpha = clamp(inten * 0.72 * glowMult, 0, 1);
             ctx.drawImage(FUSION_SPRITES.infernoGlow, st.x - gR, st.y - gR * 1.45, gR * 2, gR * 2.4);
           }
 
@@ -607,12 +629,12 @@ export function createFusionComboModule() {
           for (let i = 0; i < layers; i++) {
             const u = i / (layers - 1);
             const y = st.y + 38 * sc - u * funnelH;
-            const sway = Math.sin(time * 6.5 - u * 4.2) * (8 + u * 16) * sc;
+            const sway = Math.sin(time * 6.5 * swirlMult - u * 4.2) * (8 + u * 16) * sc;
             const rx = lerp(22, 86, Math.pow(u, 1.15)) * sc * (0.7 + 0.3 * inten);
             const ry = rx * 0.34;
-            const rotStart = time * (9.5 - u * 2.5) + u * 5.2;
+            const rotStart = time * (9.5 - u * 2.5) * swirlMult + u * 5.2;
 
-            ctx.strokeStyle = rgba(infernoWarm, inten * lerp(0.82, 0.38, u));
+            ctx.strokeStyle = rgba(infernoWarm, clamp(inten * lerp(0.82, 0.38, u) * glowMult, 0, 1));
             ctx.lineWidth = lerp(4.8, 2.2, u) * sc;
             ctx.lineCap = "round";
             ctx.beginPath();
@@ -620,7 +642,7 @@ export function createFusionComboModule() {
             ctx.stroke();
 
             // Hot white-gold inner core ribbon
-            ctx.strokeStyle = `rgba(255, 248, 200, ${inten * lerp(0.75, 0.28, u)})`;
+            ctx.strokeStyle = `rgba(255, 248, 200, ${clamp(inten * lerp(0.75, 0.28, u) * glowMult, 0, 1)})`;
             ctx.lineWidth = lerp(2.0, 0.9, u) * sc;
             ctx.beginPath();
             ctx.ellipse(st.x + sway, y, rx * 0.74, ry * 0.74, 0, rotStart + 0.4, rotStart + Math.PI * 1.15);
@@ -638,7 +660,7 @@ export function createFusionComboModule() {
           const ey = st.y + 24 * sc - e.height;
           if (e.isFlame && FUSION_SPRITES.infernoGlow) {
             const r = e.size * 2.4 * (1 - t * 0.3);
-            ctx.globalAlpha = clamp(alpha * 0.78, 0, 1);
+            ctx.globalAlpha = clamp(alpha * 0.78 * glowMult, 0, 1);
             ctx.drawImage(FUSION_SPRITES.infernoGlow, ex - r, ey - r, r * 2, r * 2);
           } else {
             ctx.fillStyle = t < 0.4 ? `rgba(255, 248, 198, ${alpha})` : rgba(infernoWarm, alpha);
@@ -656,21 +678,21 @@ export function createFusionComboModule() {
       if (states.storm.intensity > 0.01 || stormDrops.length > 0) {
         const st = states.storm;
         const inten = st.intensity;
-        const sc = st.scale;
-        const stormCyan = blendRgb([82, 224, 255], lightTint, 0.4);
-        const stormViolet = [148, 86, 255];
+        const sc = st.scale * scaleBoost;
+        const stormCyan = blendRgb([82, 224, 255], lightTint, isHueShifted ? 0.85 : 0.4);
+        const stormViolet = blendRgb([148, 86, 255], fistTint, isHueShifted ? 0.75 : 0.25);
 
         ctx.save();
         if (inten > 0.01) {
-          const pulse = 1 + 0.07 * Math.sin(time * 22);
+          const pulse = 1 + 0.07 * Math.sin(time * 22 * swirlMult);
           const orbR = 54 * sc * pulse * (0.55 + 0.45 * inten);
 
           // Outer storm halo
           if (FUSION_SPRITES.stormGlow) {
             ctx.save();
             ctx.globalCompositeOperation = "lighter";
-            const gR = orbR * 2.45;
-            ctx.globalAlpha = clamp(inten * 0.82, 0, 1);
+            const gR = orbR * 2.45 * clamp(0.7 + 0.3 * glowMult, 0.6, 1.7);
+            ctx.globalAlpha = clamp(inten * 0.82 * glowMult, 0, 1);
             ctx.drawImage(FUSION_SPRITES.stormGlow, st.x - gR, st.y - gR, gR * 2, gR * 2);
             ctx.restore();
           }
@@ -704,7 +726,7 @@ export function createFusionComboModule() {
               stormCyan,
               [245, 253, 255],
               stormArcs[i].width,
-              inten * 0.92
+              clamp(inten * 0.92 * glowMult, 0, 1)
             );
           }
           ctx.restore();
@@ -717,8 +739,8 @@ export function createFusionComboModule() {
           const d = stormDrops[i];
           const t = d.age / d.life;
           const alpha = Math.pow(1 - t, 1.15) * clamp(inten + 0.25, 0, 1);
-          const dx = st.x + Math.cos(d.angle) * d.radius;
-          const dy = st.y + Math.sin(d.angle) * d.radius * d.tiltY;
+          const dx = st.x + Math.cos(d.angle) * d.radius * scaleBoost;
+          const dy = st.y + Math.sin(d.angle) * d.radius * d.tiltY * scaleBoost;
           ctx.fillStyle = rgba(stormCyan, alpha * 0.9);
           ctx.beginPath();
           ctx.arc(dx, dy, d.size, 0, Math.PI * 2);
@@ -734,14 +756,14 @@ export function createFusionComboModule() {
       if (states.frost.intensity > 0.01 || frostFlakes.length > 0 || frostMists.length > 0) {
         const st = states.frost;
         const inten = st.intensity;
-        const frostTint = blendRgb([186, 240, 255], windTint, 0.22);
+        const frostTint = blendRgb([186, 240, 255], windTint, isHueShifted ? 0.75 : 0.22);
 
         ctx.save();
         if (inten > 0.01 && FUSION_SPRITES.frostMist) {
           ctx.save();
           ctx.globalCompositeOperation = "screen";
-          const mistR = 115 * st.scale * (0.65 + 0.35 * inten);
-          ctx.globalAlpha = clamp(inten * 0.78, 0, 1);
+          const mistR = 115 * st.scale * scaleBoost * (0.65 + 0.35 * inten) * clamp(0.7 + 0.3 * glowMult, 0.6, 1.7);
+          ctx.globalAlpha = clamp(inten * 0.78 * glowMult, 0, 1);
           ctx.drawImage(FUSION_SPRITES.frostMist, st.x - mistR, st.y - mistR, mistR * 2, mistR * 2);
           ctx.restore();
         }
@@ -754,7 +776,7 @@ export function createFusionComboModule() {
             const m = frostMists[i];
             const t = m.age / m.life;
             const alpha = t < 0.2 ? t / 0.2 : Math.pow(1 - (t - 0.2) / 0.8, 1.25);
-            ctx.globalAlpha = clamp(alpha * 0.62, 0, 1);
+            ctx.globalAlpha = clamp(alpha * 0.62 * glowMult, 0, 1);
             ctx.drawImage(FUSION_SPRITES.frostMist, m.x - m.r, m.y - m.r, m.r * 2, m.r * 2);
           }
           ctx.restore();
@@ -768,7 +790,7 @@ export function createFusionComboModule() {
           const t = fl.age / fl.life;
           const twinkle = 0.78 + 0.22 * Math.sin(time * fl.twinkle + fl.rot);
           const alpha = (t < 0.16 ? t / 0.16 : Math.pow(1 - (t - 0.16) / 0.84, 1.15)) * twinkle;
-          drawSnowflake(ctx, fl.x, fl.y, fl.radius, fl.rot, alpha * 0.95, frostTint);
+          drawSnowflake(ctx, fl.x, fl.y, fl.radius * scaleBoost, fl.rot, clamp(alpha * 0.95 * glowMult, 0, 1), frostTint);
         }
         ctx.restore();
         ctx.restore();
@@ -780,27 +802,27 @@ export function createFusionComboModule() {
       if (states.plasma.intensity > 0.01 || plasmaSparks.length > 0) {
         const st = states.plasma;
         const inten = st.intensity;
-        const sc = st.scale;
-        const magenta = [244, 72, 232];
-        const violet = [156, 48, 255];
+        const sc = st.scale * scaleBoost;
+        const magenta = blendRgb([244, 72, 232], fistTint, isHueShifted ? 0.85 : 0.25);
+        const violet = blendRgb([156, 48, 255], lightTint, isHueShifted ? 0.75 : 0.2);
 
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
 
         if (inten > 0.01) {
-          const pulse = 1 + 0.1 * Math.sin(time * 32) + 0.06 * Math.cos(time * 51);
+          const pulse = 1 + 0.1 * Math.sin(time * 32 * swirlMult) + 0.06 * Math.cos(time * 51 * swirlMult);
           const coreR = 46 * sc * pulse * (0.55 + 0.45 * inten);
 
           if (FUSION_SPRITES.plasmaGlow) {
-            const gR = coreR * 2.8;
-            ctx.globalAlpha = clamp(inten * 0.92, 0, 1);
+            const gR = coreR * 2.8 * clamp(0.7 + 0.3 * glowMult, 0.6, 1.7);
+            ctx.globalAlpha = clamp(inten * 0.92 * glowMult, 0, 1);
             ctx.drawImage(FUSION_SPRITES.plasmaGlow, st.x - gR, st.y - gR, gR * 2, gR * 2);
           }
 
           // Glowing anamorphic plasma flare cross rays
           ctx.save();
           ctx.translate(st.x, st.y);
-          ctx.rotate(time * 2.4);
+          ctx.rotate(time * 2.4 * swirlMult);
           const rayLen = coreR * 2.8;
           for (let k = 0; k < 4; k++) {
             const a = (k * Math.PI) / 4;
@@ -812,9 +834,9 @@ export function createFusionComboModule() {
               Math.sin(a) * len
             );
             grad.addColorStop(0.0, rgba(violet, 0));
-            grad.addColorStop(0.35, rgba(magenta, inten * 0.72));
-            grad.addColorStop(0.5, `rgba(255, 255, 255, ${inten * 0.96})`);
-            grad.addColorStop(0.65, rgba(magenta, inten * 0.72));
+            grad.addColorStop(0.35, rgba(magenta, clamp(inten * 0.72 * glowMult, 0, 1)));
+            grad.addColorStop(0.5, `rgba(255, 255, 255, ${clamp(inten * 0.96 * glowMult, 0, 1)})`);
+            grad.addColorStop(0.65, rgba(magenta, clamp(inten * 0.72 * glowMult, 0, 1)));
             grad.addColorStop(1.0, rgba(violet, 0));
             ctx.strokeStyle = grad;
             ctx.lineWidth = (k % 2 === 0 ? 3.8 : 2.2) * sc;
@@ -835,7 +857,7 @@ export function createFusionComboModule() {
               magenta,
               [255, 255, 255],
               plasmaArcs[i].width,
-              inten * 0.95
+              clamp(inten * 0.95 * glowMult, 0, 1)
             );
           }
 

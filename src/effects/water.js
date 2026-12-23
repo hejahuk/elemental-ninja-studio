@@ -13,6 +13,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, dist2D, lerp, randRange, SPRITES, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 const ORB_SPREAD_THRESHOLD = 0.36;
@@ -28,7 +29,7 @@ const CLASSIC_WATER = {
 const themedSpriteCache = new Map();
 
 function resolveWaterTheme(theme) {
-  if (!theme || theme.id === "classic" || !theme.water) {
+  if (!theme || (theme.id === "classic" && !theme._hueShifted) || !theme.water) {
     return { pal: CLASSIC_WATER, sprites: SPRITES };
   }
   const w = theme.water;
@@ -41,7 +42,7 @@ function resolveWaterTheme(theme) {
   const key = `${pal.core}|${pal.primary}|${pal.secondary}|${pal.glow}`;
   let sprites = themedSpriteCache.get(key);
   if (!sprites) {
-    if (themedSpriteCache.size > 10) themedSpriteCache.clear();
+    if (themedSpriteCache.size > 24) themedSpriteCache.clear();
     sprites = {
       waterMist: createRadialSprite(128, [
         [0.0, `rgba(${pal.primary}, 0.48)`],
@@ -72,6 +73,8 @@ export function createWaterInstance() {
   let lastScale = 1;
   let splashCooldown = 0;
   let dripAcc = 0;
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   function ensureOrbitals(targetCount) {
     const cap = Math.max(0, targetCount);
@@ -95,11 +98,12 @@ export function createWaterInstance() {
     drops.push({ x, y, vx, vy, size, age: 0, life, isSplash });
   }
 
-  function triggerSplashBurst(scale, quality, strength = 1.0) {
+  function triggerSplashBurst(scale, quality, strength = 1.0, maxDropsOverride = null) {
     if (!hasAnchors) return;
     const midX = (pA.x + pB.x) * 0.5;
     const midY = (pA.y + pB.y) * 0.5;
-    const maxCap = Math.max(1, Math.round(quality.waterMaxDrops * 0.45));
+    const dropLimit = maxDropsOverride || quality.waterMaxDrops;
+    const maxCap = Math.max(1, Math.round(dropLimit * 0.45));
     const count = Math.round(clamp(15 * strength, Math.min(8, maxCap), maxCap));
 
     for (let i = 0; i < count; i++) {
@@ -115,7 +119,7 @@ export function createWaterInstance() {
         Math.sin(angle) * spd - randRange(45, 115) * scale,
         randRange(2.4, 5.4) * scale,
         randRange(0.42, 0.86),
-        quality.waterMaxDrops,
+        dropLimit,
         true
       );
     }
@@ -179,6 +183,8 @@ export function createWaterInstance() {
       prevDist = 0;
       splashCooldown = 0;
       dripAcc = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
     hasLiveVisuals(intensity) {
@@ -205,13 +211,19 @@ export function createWaterInstance() {
       if (hasAnchors) triggerSplashBurst(lastScale, q, 0.5);
     },
 
-    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium) {
+    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium, meta = null, theme = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
+      const mods = resolveEffectModifiers(meta, theme || (meta && meta.theme), lastVoiceBoost, lastBuilder);
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
 
-      ensureOrbitals(q.waterOrbitalCount);
-      if (drops.length > q.waterMaxDrops) {
-        drops.splice(0, drops.length - q.waterMaxDrops);
+      const targetOrbitals = scaleParticleCap(q.waterOrbitalCount, mods.densityMult, 4, 52);
+      const maxDrops = scaleParticleCap(q.waterMaxDrops, mods.densityMult, 10, 180);
+
+      ensureOrbitals(targetOrbitals);
+      if (drops.length > maxDrops) {
+        drops.splice(0, drops.length - maxDrops);
       }
       splashCooldown = Math.max(0, splashCooldown - dt);
 
@@ -226,18 +238,18 @@ export function createWaterInstance() {
           const distVel = Math.abs(lastDist - prevDist) / dt;
           if (distVel > SPLASH_VELOCITY_THRESHOLD * lastScale && splashCooldown <= 0) {
             const strength = clamp(distVel / (520 * lastScale), 0.75, 1.35);
-            triggerSplashBurst(lastScale, q, strength);
+            triggerSplashBurst(lastScale * mods.scaleBoost, q, strength, maxDrops);
             splashCooldown = 0.24;
           }
         }
         prevDist = lastDist;
       }
 
-      const scale = lastScale;
+      const scale = lastScale * mods.scaleBoost;
 
       for (let i = 0; i < orbitals.length; i++) {
         const o = orbitals[i];
-        o.u += o.dir * o.speed * dt;
+        o.u += o.dir * o.speed * mods.swirlMult * dt;
         if (o.u > 1) {
           o.u = 1;
           o.dir = -1;
@@ -245,12 +257,12 @@ export function createWaterInstance() {
           o.u = 0;
           o.dir = 1;
         }
-        o.orbitPhase += o.orbitSpeed * dt;
+        o.orbitPhase += o.orbitSpeed * mods.swirlMult * dt;
       }
 
       if (isActive && hasAnchors && intensity > 0.2) {
-        dripAcc += (2.4 + clamp(lastDist / (110 * scale), 0, 2.5)) * dt;
-        let drips = Math.min(Math.floor(dripAcc), 4);
+        dripAcc += (2.4 + clamp(lastDist / (110 * lastScale), 0, 2.5)) * mods.densityMult * dt;
+        let drips = Math.min(Math.floor(dripAcc), 6);
         dripAcc = Math.max(0, dripAcc - Math.floor(dripAcc));
         while (drips-- > 0) {
           const u = randRange(0.22, 0.78);
@@ -261,13 +273,13 @@ export function createWaterInstance() {
             randRange(10, 45) * scale,
             randRange(2.3, 4.5) * scale,
             randRange(0.55, 1.02),
-            q.waterMaxDrops,
+            maxDrops,
             false
           );
         }
       }
 
-      const gravity = 640 * scale;
+      const gravity = 640 * scale * mods.gravityMult;
       for (let i = drops.length - 1; i >= 0; i--) {
         const d = drops[i];
         d.age += dt;
@@ -282,17 +294,22 @@ export function createWaterInstance() {
       }
     },
 
-    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null) {
+    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null, meta = null) {
       if (!hasAnchors && drops.length === 0) return;
 
       const q = quality || QUALITY_PRESETS.medium;
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
       const { pal, sprites } = resolveWaterTheme(theme);
-      const scale = lastScale;
+      const scale = lastScale * mods.scaleBoost;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
       const midX = (pA.x + pB.x) * 0.5;
       const midY = (pA.y + pB.y) * 0.5;
       const d = dist2D(pA, pB);
       const angle = Math.atan2(pB.y - pA.y, pB.x - pA.x);
-      const spreadRatio = d / Math.max(40, 120 * scale);
+      const spreadRatio = d / Math.max(40, 120 * lastScale);
+      const waveT = time * swirlMult;
 
       ctx.save();
 
@@ -301,12 +318,12 @@ export function createWaterInstance() {
         if (sprites.waterMist) {
           ctx.save();
           ctx.globalCompositeOperation = "screen";
-          ctx.globalAlpha = clamp(intensity * 0.82, 0, 1);
-          const mistR = (52 + Math.min(d * 0.42, 70 * scale)) * scale;
+          ctx.globalAlpha = clamp(intensity * 0.82 * glowMult, 0, 1);
+          const mistR = (52 + Math.min(d * 0.42, 70 * scale)) * scale * clamp(0.68 + 0.32 * glowMult, 0.55, 1.75);
           ctx.drawImage(sprites.waterMist, midX - mistR, midY - mistR, mistR * 2, mistR * 2);
 
-          const tipMistR = 34 * scale;
-          ctx.globalAlpha = clamp(intensity * 0.55, 0, 1);
+          const tipMistR = 34 * scale * clamp(0.7 + 0.3 * glowMult, 0.55, 1.65);
+          ctx.globalAlpha = clamp(intensity * 0.55 * glowMult, 0, 1);
           ctx.drawImage(sprites.waterMist, pA.x - tipMistR, pA.y - tipMistR, tipMistR * 2, tipMistR * 2);
           ctx.drawImage(sprites.waterMist, pB.x - tipMistR, pB.y - tipMistR, tipMistR * 2, tipMistR * 2);
           ctx.restore();
@@ -325,7 +342,7 @@ export function createWaterInstance() {
           for (let i = 0; i < 16; i++) {
             const a = (i / 16) * Math.PI * 2;
             const wobble =
-              1 + 0.09 * Math.sin(a * 3 - time * 5.8) + 0.06 * Math.cos(a * 5 + time * 4.2);
+              1 + 0.09 * Math.sin(a * 3 - waveT * 5.8) + 0.06 * Math.cos(a * 5 + waveT * 4.2);
             orbPts.push({ x: Math.cos(a) * orbR * wobble, y: Math.sin(a) * orbR * wobble });
           }
 
@@ -347,11 +364,11 @@ export function createWaterInstance() {
 
           ctx.save();
           ctx.globalCompositeOperation = "lighter";
-          ctx.strokeStyle = `rgba(${pal.primary}, 0.55)`;
+          ctx.strokeStyle = `rgba(${pal.primary}, ${clamp(0.55 * glowMult, 0, 1)})`;
           ctx.lineWidth = 3.2 * scale;
           ctx.lineCap = "round";
           ctx.beginPath();
-          ctx.arc(0, 0, orbR * 0.56, time * 2.8, time * 2.8 + Math.PI * 1.15);
+          ctx.arc(0, 0, orbR * 0.56, waveT * 2.8, waveT * 2.8 + Math.PI * 1.15);
           ctx.stroke();
           ctx.restore();
 
@@ -388,17 +405,17 @@ export function createWaterInstance() {
                 baseThick *
                 thickMult *
                 (0.42 + endBulge * 0.65 + midBody * 0.72) *
-                (1 + 0.14 * Math.sin(u * 9.5 * freqBoost - time * 6.8 + phaseShift));
+                (1 + 0.14 * Math.sin(u * 9.5 * freqBoost - waveT * 6.8 + phaseShift));
 
               const centerY =
                 env *
                 waveAmp *
                 ampMult *
-                (Math.sin(u * 6.2 * freqBoost - time * 6.6 + phaseShift) * 0.68 +
-                  Math.sin(u * 11.4 * freqBoost + time * 4.9 - phaseShift) * 0.32);
+                (Math.sin(u * 6.2 * freqBoost - waveT * 6.6 + phaseShift) * 0.68 +
+                  Math.sin(u * 11.4 * freqBoost + waveT * 4.9 - phaseShift) * 0.32);
 
-              const topRipple = Math.sin(u * 13.0 - time * 8.2 + phaseShift) * 2.2 * scale * env;
-              const botRipple = Math.cos(u * 12.0 + time * 7.4 - phaseShift) * 2.2 * scale * env;
+              const topRipple = Math.sin(u * 13.0 - waveT * 8.2 + phaseShift) * 2.2 * scale * env;
+              const botRipple = Math.cos(u * 12.0 + waveT * 7.4 - phaseShift) * 2.2 * scale * env;
 
               topPts.push({ x, y: centerY - halfW + topRipple });
               botPts.push({ x, y: centerY + halfW + botRipple });
@@ -436,7 +453,7 @@ export function createWaterInstance() {
           ctx.globalCompositeOperation = "screen";
           const coreRibbon = buildRibbon(0.46, 2.1, 0.9);
           traceSmoothClosedLoop(ctx, coreRibbon.loop);
-          ctx.fillStyle = `rgba(${pal.core}, 0.56)`;
+          ctx.fillStyle = `rgba(${pal.core}, ${clamp(0.56 * glowMult, 0, 0.95)})`;
           ctx.fill();
           ctx.restore();
 
@@ -463,7 +480,7 @@ export function createWaterInstance() {
           // Glossy specular ridge + traveling white shimmer beads
           const specMain = midRibbon.topPts.map((pt, idx) => {
             const u = idx / segs;
-            return { x: pt.x, y: pt.y + 3.2 * scale + Math.sin(u * 8 - time * 7.5) * 1.1 * scale };
+            return { x: pt.x, y: pt.y + 3.2 * scale + Math.sin(u * 8 - waveT * 7.5) * 1.1 * scale };
           });
 
           ctx.save();
@@ -480,7 +497,7 @@ export function createWaterInstance() {
           ctx.stroke();
 
           for (let g = 0; g < 3; g++) {
-            const gu = ((time * (0.48 + g * 0.16) + g * 0.33) % 0.84) + 0.08;
+            const gu = ((waveT * (0.48 + g * 0.16) + g * 0.33) % 0.84) + 0.08;
             const idx = clamp(Math.floor(gu * segs), 1, segs - 1);
             const gp = specMain[idx];
             ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
@@ -492,7 +509,7 @@ export function createWaterInstance() {
         }
 
         // 3. Orbiting water beads
-        const orbitRadius = Math.max(22 * scale, 18 * scale + Math.sin(time * 2) * 3 * scale);
+        const orbitRadius = Math.max(22 * scale, 18 * scale + Math.sin(waveT * 2) * 3 * scale);
         for (let i = 0; i < orbitals.length; i++) {
           const o = orbitals[i];
           let ox;
@@ -505,13 +522,13 @@ export function createWaterInstance() {
             const env = Math.sin(o.u * Math.PI);
             ox = lerp(-d * 0.5, d * 0.5, o.u);
             const lane = o.laneOffset * (14 + 14 * env) * scale;
-            oy = lane + Math.sin(o.u * 7.5 - time * 5.8 + o.orbitPhase) * 8 * scale * env;
+            oy = lane + Math.sin(o.u * 7.5 - waveT * 5.8 + o.orbitPhase) * 8 * scale * env;
           }
           const r = o.size * scale * (0.65 + 0.35 * intensity);
           if (sprites.waterGlowDot) {
             ctx.save();
             ctx.globalCompositeOperation = "lighter";
-            ctx.globalAlpha = clamp(intensity * 0.72, 0, 1);
+            ctx.globalAlpha = clamp(intensity * 0.72 * glowMult, 0, 1);
             ctx.drawImage(sprites.waterGlowDot, ox - r * 2.2, oy - r * 2.2, r * 4.4, r * 4.4);
             ctx.restore();
           }

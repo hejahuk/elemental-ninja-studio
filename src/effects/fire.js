@@ -14,6 +14,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, lerp, randRange, SPRITES, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 const ANCHOR_FORWARD_MULT = 0.31;
@@ -31,7 +32,7 @@ const CLASSIC_FIRE = {
 const themedSpriteCache = new Map();
 
 function resolveFireTheme(theme) {
-  if (!theme || theme.id === "classic" || !theme.fire) {
+  if (!theme || (theme.id === "classic" && !theme._hueShifted) || !theme.fire) {
     return { isClassic: true, pal: CLASSIC_FIRE, sprites: SPRITES };
   }
   const f = theme.fire;
@@ -46,7 +47,7 @@ function resolveFireTheme(theme) {
   const key = `${pal.core}|${pal.primary}|${pal.secondary}|${pal.glow}`;
   let sprites = themedSpriteCache.get(key);
   if (!sprites) {
-    if (themedSpriteCache.size > 10) themedSpriteCache.clear();
+    if (themedSpriteCache.size > 24) themedSpriteCache.clear();
     sprites = {
       fireAmbient: createRadialSprite(128, [
         [0.0, `rgba(${pal.primary}, 0.56)`],
@@ -100,6 +101,8 @@ export function createFireInstance() {
   let prevAnchor = { x: 0, y: 0, valid: false };
   let smoothVel = { x: 0, y: 0 };
   let lastScale = 1;
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   // Position the fireball slightly beyond index fingertip (#8) along the PIP (#6) -> TIP (#8) ray.
   function computeAnchor(slot) {
@@ -196,6 +199,8 @@ export function createFireInstance() {
       prevAnchor.valid = false;
       smoothVel.x = 0;
       smoothVel.y = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
     hasLiveVisuals(intensity) {
@@ -223,11 +228,16 @@ export function createFireInstance() {
 
     onDeactivate() {},
 
-    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium) {
+    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium, meta = null, theme = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
+      const mods = resolveEffectModifiers(meta, theme || (meta && meta.theme), lastVoiceBoost, lastBuilder);
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
 
-      trimParticles(q.fireMaxFlames, q.fireMaxSparks);
+      const maxFlames = scaleParticleCap(q.fireMaxFlames, mods.densityMult, 12, 260);
+      const maxSparks = scaleParticleCap(q.fireMaxSparks, mods.densityMult, 8, 210);
+      trimParticles(maxFlames, maxSparks);
 
       const anchor = computeAnchor(slot);
       if (anchor) {
@@ -248,25 +258,25 @@ export function createFireInstance() {
 
       flareBoost = Math.max(0, flareBoost - dt * 2.9);
 
-      const scale = lastScale;
+      const scale = lastScale * mods.scaleBoost;
       const speed = Math.hypot(smoothVel.x, smoothVel.y);
-      const motionFactor = clamp(speed / (420 * scale), 0, 2.2);
+      const motionFactor = clamp(speed / (420 * lastScale), 0, 2.2);
 
       if (isActive && lastAnchor.valid && intensity > 0.08) {
         const emitStrength = clamp(intensity * (1 + flareBoost * 0.7), 0.2, 1.8);
-        flameEmitAcc += q.fireFlameRate * emitStrength * dt;
-        sparkEmitAcc += q.fireSparkRate * (emitStrength + motionFactor * 1.45) * dt;
+        flameEmitAcc += q.fireFlameRate * emitStrength * mods.densityMult * dt;
+        sparkEmitAcc += q.fireSparkRate * (emitStrength + motionFactor * 1.45) * mods.densityMult * dt;
 
-        let fCount = Math.min(Math.floor(flameEmitAcc), q.fireMaxFlames);
+        let fCount = Math.min(Math.floor(flameEmitAcc), maxFlames);
         flameEmitAcc = Math.max(0, flameEmitAcc - Math.floor(flameEmitAcc));
         while (fCount-- > 0) {
-          spawnFlame(lastAnchor, scale, smoothVel, q.fireMaxFlames, false);
+          spawnFlame(lastAnchor, scale, smoothVel, maxFlames, false);
         }
 
-        let sCount = Math.min(Math.floor(sparkEmitAcc), q.fireMaxSparks);
+        let sCount = Math.min(Math.floor(sparkEmitAcc), maxSparks);
         sparkEmitAcc = Math.max(0, sparkEmitAcc - Math.floor(sparkEmitAcc));
         while (sCount-- > 0) {
-          spawnSpark(lastAnchor, scale, smoothVel, q.fireMaxSparks, false);
+          spawnSpark(lastAnchor, scale, smoothVel, maxSparks, false);
         }
       }
 
@@ -277,9 +287,9 @@ export function createFireInstance() {
           flames.splice(i, 1);
           continue;
         }
-        p.vy -= 140 * scale * dt;
+        p.vy -= 140 * scale * mods.gravityMult * dt;
         p.vx *= Math.exp(-2.8 * dt);
-        const wobble = Math.sin(time * p.wobbleFreq + p.seed) * p.wobbleAmp;
+        const wobble = Math.sin(time * p.wobbleFreq * mods.swirlMult + p.seed) * p.wobbleAmp;
         p.x += (p.vx + wobble) * dt;
         p.y += p.vy * dt;
       }
@@ -293,27 +303,31 @@ export function createFireInstance() {
         }
         s.px = s.x;
         s.py = s.y;
-        s.vy -= 55 * scale * dt;
+        s.vy -= 55 * scale * mods.gravityMult * dt;
         s.vx *= Math.exp(-1.9 * dt);
         s.vy *= Math.exp(-0.9 * dt);
-        const driftX = Math.sin(time * s.wobbleFreq + s.seed) * s.wobbleAmp;
+        const driftX = Math.sin(time * s.wobbleFreq * mods.swirlMult + s.seed) * s.wobbleAmp;
         s.x += (s.vx + driftX) * dt;
         s.y += s.vy * dt;
       }
     },
 
-    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null) {
+    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null, meta = null) {
       if (!lastAnchor.valid && flames.length === 0 && sparks.length === 0) return;
 
       const q = quality || QUALITY_PRESETS.medium;
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
       const { pal, sprites } = resolveFireTheme(theme);
-      const scale = lastScale;
+      const scale = lastScale * mods.scaleBoost;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
       const ax = lastAnchor.x;
       const ay = lastAnchor.y;
       const pulse =
         1 +
-        0.08 * Math.sin(time * 9.5) +
-        0.045 * Math.sin(time * 17.3 + 1.2) +
+        0.08 * Math.sin(time * 9.5 * swirlMult) +
+        0.045 * Math.sin(time * 17.3 * swirlMult + 1.2) +
         flareBoost * 0.38;
 
       ctx.save();
@@ -321,8 +335,8 @@ export function createFireInstance() {
 
       // 1. Soft warm ambient glow
       if (intensity > 0.01 && lastAnchor.valid && sprites.fireAmbient) {
-        const glowR = 110 * scale * pulse * (0.65 + 0.35 * intensity);
-        ctx.globalAlpha = clamp(intensity * (0.72 + flareBoost * 0.35), 0, 1);
+        const glowR = 110 * scale * pulse * (0.65 + 0.35 * intensity) * clamp(0.65 + 0.35 * glowMult, 0.55, 1.85);
+        ctx.globalAlpha = clamp(intensity * (0.72 + flareBoost * 0.35) * glowMult, 0, 1);
         ctx.drawImage(sprites.fireAmbient, ax - glowR, ay - glowR * 1.08, glowR * 2, glowR * 2);
       }
 
@@ -338,7 +352,7 @@ export function createFireInstance() {
           t < 0.28 ? sprites.flameYellow : t < 0.62 ? sprites.flameOrange : sprites.flameRed;
         if (!sprite) continue;
 
-        ctx.globalAlpha = clamp(alpha * 0.85, 0, 1);
+        ctx.globalAlpha = clamp(alpha * 0.85 * clamp(glowMult * 0.7 + 0.3, 0.55, 1.35), 0, 1);
         ctx.drawImage(sprite, p.x - r, p.y - r * 1.15, r * 2, r * 2.25);
       }
 
@@ -349,7 +363,7 @@ export function createFireInstance() {
         const tongueCount = q.fireTongueCount;
 
         for (let i = 0; i < tongueCount; i++) {
-          const phase = time * (8.5 + i * 2.3) + i * 1.7;
+          const phase = time * (8.5 + i * 2.3) * swirlMult + i * 1.7;
           const sway = Math.sin(phase) * 11 * scale + tiltX * (0.75 + i * 0.14);
           const tipHeight =
             (45 + (i % 3) * 16 + Math.sin(phase * 1.4) * 9) * scale * intensity * pulse;
@@ -362,7 +376,7 @@ export function createFireInstance() {
           grad.addColorStop(0.76, `rgba(${pal.secondary}, 0.42)`);
           grad.addColorStop(1.0, `rgba(${pal.secondary}, 0)`);
 
-          ctx.globalAlpha = clamp(intensity * 0.78, 0, 1);
+          ctx.globalAlpha = clamp(intensity * 0.78 * clamp(glowMult * 0.6 + 0.4, 0.55, 1.35), 0, 1);
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.moveTo(ax - spreadW, ay + baseR * 0.12);
@@ -384,13 +398,13 @@ export function createFireInstance() {
         }
 
         if (sprites.fireCore) {
-          const coreR = 28 * scale * intensity * pulse;
-          ctx.globalAlpha = clamp(intensity * (0.95 + flareBoost * 0.25), 0, 1);
+          const coreR = 28 * scale * intensity * pulse * clamp(0.75 + 0.25 * glowMult, 0.65, 1.5);
+          ctx.globalAlpha = clamp(intensity * (0.95 + flareBoost * 0.25) * clamp(glowMult * 0.7 + 0.3, 0.6, 1.25), 0, 1);
           ctx.drawImage(sprites.fireCore, ax - coreR, ay - coreR * 0.96, coreR * 2, coreR * 2);
 
           if (flareBoost > 0.05) {
             const flashR = coreR * (1.5 + (1 - flareBoost) * 1.4);
-            ctx.globalAlpha = flareBoost * 0.55;
+            ctx.globalAlpha = clamp(flareBoost * 0.55 * glowMult, 0, 1);
             ctx.drawImage(sprites.fireCore, ax - flashR, ay - flashR, flashR * 2, flashR * 2);
           }
         }
@@ -402,11 +416,11 @@ export function createFireInstance() {
         const t = s.age / s.life;
         const twinkle = 0.72 + 0.28 * Math.sin(time * s.twinkle + s.seed);
         const alpha = Math.pow(1 - t, 1.15) * twinkle;
-        const r = s.size * (1 - t * 0.55);
+        const r = s.size * (1 - t * 0.5);
 
         const segLen = Math.hypot(s.x - s.px, s.y - s.py);
         if (segLen > 1.5) {
-          ctx.globalAlpha = clamp(alpha * 0.75, 0, 1);
+          ctx.globalAlpha = clamp(alpha * 0.75 * clamp(glowMult * 0.5 + 0.5, 0.6, 1.3), 0, 1);
           ctx.strokeStyle = t < 0.45 ? pal.sparkHot : pal.sparkCool;
           ctx.lineWidth = Math.max(1.1, r * 0.42);
           ctx.lineCap = "round";
@@ -417,7 +431,7 @@ export function createFireInstance() {
         }
 
         if (sprites.spark) {
-          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.globalAlpha = clamp(alpha * clamp(glowMult * 0.6 + 0.4, 0.6, 1.3), 0, 1);
           ctx.drawImage(sprites.spark, s.x - r, s.y - r, r * 2, r * 2);
         }
       }

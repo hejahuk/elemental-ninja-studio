@@ -10,7 +10,7 @@
  * ============================================================================
  */
 
-import { TRACKING_CONFIG, GESTURE_TO_EFFECT } from "./config.js";
+import { TRACKING_CONFIG, GESTURE_TO_EFFECT, DEFAULT_BUILDER } from "./config.js";
 import { clamp, lerp, smoothFactor, dist2D } from "./math.js";
 
 /** Per-slots-array Shadow Clone cooldown tracker (avoids leaking global state across tests). */
@@ -48,6 +48,14 @@ export function createHandSlot(index, effectsRegistry = null) {
     targetEyeKey: null,
     coveredEyes: [],
     bridgeCovered: false,
+
+    // Per-slot Pinch Calligraphy & Open-Palm Flick state
+    isPinching: false,
+    pinchPoint: { x: 0, y: 0 },
+    pinchStrength: 0,
+    openFlick: false,
+    openFlickCooldown: 0,
+    lastOpenFlickAt: -10,
 
     // Per-slot shockwave punch & swipe-to-launch kinematics
     punchImpulse: 0,
@@ -97,6 +105,13 @@ export function createHandSlot(index, effectsRegistry = null) {
       this.targetEyeKey = null;
       this.coveredEyes = [];
       this.bridgeCovered = false;
+      this.isPinching = false;
+      this.pinchPoint.x = 0;
+      this.pinchPoint.y = 0;
+      this.pinchStrength = 0;
+      this.openFlick = false;
+      this.openFlickCooldown = 0;
+      this.lastOpenFlickAt = -10;
       this.punchImpulse = 0;
       this.punchTriggered = false;
       this.punchCooldown = 0;
@@ -249,6 +264,11 @@ export function updateHandSlotTracking(slot, detectedHand, dt) {
       }
     }
 
+    if (slot.points && slot.points[4] && slot.points[8]) {
+      slot.pinchPoint.x = (slot.points[4].x + slot.points[8].x) * 0.5;
+      slot.pinchPoint.y = (slot.points[4].y + slot.points[8].y) * 0.5;
+    }
+
     slot.scaleFactor = slot.palmScale / 120;
     slot.active = true;
     slot.missedMs = 0;
@@ -260,6 +280,9 @@ export function updateHandSlotTracking(slot, detectedHand, dt) {
     slot.palmScaleRate *= Math.exp(-8 * dt);
     if (slot.missedMs > TRACKING_CONFIG.handMissGraceMs) {
       slot.active = false;
+      slot.isPinching = false;
+      slot.pinchStrength = 0;
+      slot.openFlick = false;
       slot.alpha = lerp(slot.alpha, 0, smoothFactor(TRACKING_CONFIG.fadeOutSpeed, dt));
       if (slot.alpha < 0.005) slot.alpha = 0;
     }
@@ -268,7 +291,8 @@ export function updateHandSlotTracking(slot, detectedHand, dt) {
 
 /**
  * Runs per-slot independent gesture debounce (~180 ms for elemental gestures,
- * 95 ms for snappy eye-cover activation) and invokes `onActivate`/`onDeactivate`.
+ * 95 ms for snappy eye-cover activation), syncs pinch calligraphy state, and
+ * invokes `onActivate`/`onDeactivate`.
  */
 export function updateHandSlotGesture(slot, classification, dt, quality, gestureMap = GESTURE_TO_EFFECT) {
   const rawGesture = classification ? classification.gesture : "idle";
@@ -280,9 +304,26 @@ export function updateHandSlotGesture(slot, classification, dt, quality, gesture
   if (classification) {
     slot.coveredEyes = Array.isArray(classification.coveredEyes) ? classification.coveredEyes : [];
     slot.bridgeCovered = Boolean(classification.bridgeCovered);
+    slot.isPinching = Boolean(classification.isPinching);
+    slot.pinchStrength = slot.isPinching
+      ? clamp(Number(classification.pinchStrength) || 0, 0, 1)
+      : 0;
+    if (
+      classification.pinchPoint &&
+      Number.isFinite(classification.pinchPoint.x) &&
+      Number.isFinite(classification.pinchPoint.y)
+    ) {
+      slot.pinchPoint.x = classification.pinchPoint.x;
+      slot.pinchPoint.y = classification.pinchPoint.y;
+    } else if (slot.points && slot.points[4] && slot.points[8]) {
+      slot.pinchPoint.x = (slot.points[4].x + slot.points[8].x) * 0.5;
+      slot.pinchPoint.y = (slot.points[4].y + slot.points[8].y) * 0.5;
+    }
   } else {
     slot.coveredEyes = [];
     slot.bridgeCovered = false;
+    slot.isPinching = false;
+    slot.pinchStrength = 0;
   }
 
   if (rawGesture !== slot.candidateGesture) {
@@ -349,14 +390,18 @@ function getSlotEffectAnchor(slot, effectId) {
 }
 
 /**
- * Evaluates per-slot Shockwave Punch impulse (`closed_fist` rapid scale spike)
- * and Swipe-to-Launch projectile flick (`one_finger` / `cupped_hand` velocity spike).
+ * Evaluates per-slot Shockwave Punch impulse (`closed_fist` rapid scale spike),
+ * Swipe-to-Launch projectile flick (`one_finger` / `cupped_hand` velocity spike),
+ * and Open-Palm Flick (`idle` / `four_fingers` / `cupped_hand` rapid sweep for
+ * igniting & shattering Chakra Calligraphy strokes).
  */
 export function updateSlotKinematics(slot, dt, time) {
   slot.punchCooldown = Math.max(0, (slot.punchCooldown || 0) - dt);
   slot.launchCooldown = Math.max(0, (slot.launchCooldown || 0) - dt);
+  slot.openFlickCooldown = Math.max(0, (slot.openFlickCooldown || 0) - dt);
   slot.punchTriggered = false;
   slot.launchEvent = null;
+  slot.openFlick = false;
 
   // 1. Shockwave Punch Impulse (closed_fist rapidly growing palmScale toward camera)
   if (slot.active && slot.stableGesture === "closed_fist") {
@@ -377,6 +422,10 @@ export function updateSlotKinematics(slot, dt, time) {
   }
 
   // 2. Swipe-to-Launch Projectile (sharp wrist flick / velocity spike during Fireball or Rasengan)
+  const vx = slot.velocity.x || 0;
+  const vy = slot.velocity.y || 0;
+  const palmSpeed = Math.hypot(vx, vy);
+
   const canLaunch =
     slot.active &&
     (slot.stableGesture === "one_finger" || slot.stableGesture === "cupped_hand");
@@ -387,16 +436,13 @@ export function updateSlotKinematics(slot, dt, time) {
       slot.intensities && typeof slot.intensities[effectId] === "number"
         ? slot.intensities[effectId]
         : 1;
-    const vx = slot.velocity.x || 0;
-    const vy = slot.velocity.y || 0;
-    const speed = Math.hypot(vx, vy);
     const threshold = Math.max(500, (slot.palmScale || 100) * 4.2);
 
-    if (speed >= threshold && effIntensity >= 0.3) {
+    if (palmSpeed >= threshold && effIntensity >= 0.3) {
       const anchor = getSlotEffectAnchor(slot, effectId);
-      const launchSpeed = clamp(speed * 1.15, 720, 1320);
-      const dirX = vx / (speed || 1);
-      const dirY = vy / (speed || 1);
+      const launchSpeed = clamp(palmSpeed * 1.15, 720, 1320);
+      const dirX = vx / (palmSpeed || 1);
+      const dirY = vy / (palmSpeed || 1);
 
       slot.launchEvent = {
         type: effectId,
@@ -411,15 +457,60 @@ export function updateSlotKinematics(slot, dt, time) {
       slot.lastLaunchAt = time;
     }
   }
+
+  // 3. Open-Palm Flick (ignite & shatter Chakra Calligraphy strokes)
+  const isOpenFlickHand =
+    slot.stableGesture === "idle" ||
+    slot.stableGesture === "four_fingers" ||
+    slot.stableGesture === "cupped_hand";
+
+  if (slot.active && !slot.isPinching && isOpenFlickHand && slot.openFlickCooldown <= 0) {
+    const flickScale = Math.max(40, slot.palmScale || 100);
+    const flickThreshold = flickScale * (TRACKING_CONFIG.openFlickSpeedFactor || 4.8);
+    if (palmSpeed > flickThreshold) {
+      slot.openFlick = true;
+      slot.openFlickCooldown = TRACKING_CONFIG.openFlickCooldownSec || 0.7;
+      slot.lastOpenFlickAt = time;
+    }
+  }
 }
 
 /**
- * Smoothly updates effect fade-in/fade-out intensities, kinematics (punch & launch),
- * and steps each live per-hand VFX instance for one slot. Returns peak audio levels,
- * shake amount, punch flag, and any launch event emitted on this frame.
+ * Smoothly updates effect fade-in/fade-out intensities, kinematics (punch, launch & openFlick),
+ * and steps each live per-hand VFX instance for one slot. Backwards-compatible when `options`
+ * is omitted; passes `{ voiceBoost, builder }` inside `slotMeta` so all effects can react cleanly.
  */
-export function updateHandSlotEffects(slot, dt, time, quality, comboMeta, theme = null) {
+export function updateHandSlotEffects(
+  slot,
+  dt,
+  time,
+  quality,
+  comboMeta,
+  theme = null,
+  options = null
+) {
   updateSlotKinematics(slot, dt, time);
+
+  const opts = options && typeof options === "object" ? options : {};
+  const resolvedTheme = theme || (comboMeta && comboMeta.theme) || null;
+  const voiceBoost = clamp(
+    typeof opts.voiceBoost === "number"
+      ? opts.voiceBoost
+      : comboMeta && typeof comboMeta.voiceBoost === "number"
+        ? comboMeta.voiceBoost
+        : 0,
+    0,
+    1
+  );
+  const rawBuilder =
+    opts.builder ||
+    (resolvedTheme && resolvedTheme._builder) ||
+    (comboMeta && comboMeta.builder) ||
+    DEFAULT_BUILDER;
+  const builder = {
+    ...DEFAULT_BUILDER,
+    ...(rawBuilder && typeof rawBuilder === "object" ? rawBuilder : {}),
+  };
 
   const levels = {
     fire: 0,
@@ -433,6 +524,7 @@ export function updateHandSlotEffects(slot, dt, time, quality, comboMeta, theme 
     punchImpulse: slot.punchImpulse,
     punchTriggered: slot.punchTriggered,
     launchEvent: slot.launchEvent,
+    openFlick: slot.openFlick,
   };
 
   const slotMeta = {
@@ -440,7 +532,13 @@ export function updateHandSlotEffects(slot, dt, time, quality, comboMeta, theme 
     punchImpulse: slot.punchImpulse,
     punchTriggered: slot.punchTriggered,
     launchEvent: slot.launchEvent,
-    theme: theme || (comboMeta && comboMeta.theme) || null,
+    openFlick: slot.openFlick,
+    isPinching: slot.isPinching,
+    pinchPoint: slot.pinchPoint,
+    pinchStrength: slot.pinchStrength,
+    voiceBoost,
+    builder,
+    theme: resolvedTheme,
   };
 
   for (const id of slot.effectIds) {
@@ -771,7 +869,42 @@ const SIGNATURE_BANNERS = {
     subtitle: "Shockwave Punch",
     accentColor: "#a78bfa",
   },
+  tsukuyomi: {
+    title: "TSUKUYOMI WORLD!",
+    subtitle: "Infinite Mangekyō Genjutsu",
+    accentColor: "#ef4444",
+  },
+  susanoo: {
+    title: "SUSANOO AWAKENED!",
+    subtitle: "Skeletal Chakra Armor",
+    accentColor: "#8b5cf6",
+  },
+  cloak: {
+    title: "TAILED-BEAST CLOAK!",
+    subtitle: "Nine-Tails Chakra Surge",
+    accentColor: "#f97316",
+  },
+  calligraphy_ignite: {
+    title: "CHAKRA CALLIGRAPHY IGNITE!",
+    subtitle: "Sealed Runes Shattered",
+    accentColor: "#f472b6",
+  },
+  seal_complete: {
+    title: "HAND-SEAL FINISHER!",
+    subtitle: "Perfect Jutsu Chain Cleared",
+    accentColor: "#facc15",
+  },
 };
+
+const URGENT_BANNER_IDS = new Set([
+  "amaterasu",
+  "shadowClone",
+  "tsukuyomi",
+  "susanoo",
+  "cloak",
+  "calligraphy_ignite",
+  "seal_complete",
+]);
 
 /**
  * Tracks recent distinct elemental gestures & two-hand combos within a rolling
@@ -854,18 +987,24 @@ export function createJutsuChainTracker({ windowSec = 2.5, sameEventCooldownSec 
   return {
     /**
      * Records a discrete special event (e.g. `"amaterasu"`, `"shadowClone"`,
-     * `"fireBreath"`, `"shockwavePunch"`, or any signature banner ID).
+     * `"tsukuyomi"`, `"susanoo"`, `"cloak"`, `"calligraphy_ignite"`,
+     * `"seal_complete"`, `"fireBreath"`, `"shockwavePunch"`, or any custom meta).
      */
     recordEvent(eventId, timeSec, customMeta = null) {
-      const template = customMeta || SIGNATURE_BANNERS[eventId];
-      if (!template) return null;
-      const urgent = eventId === "amaterasu" || eventId === "shadowClone";
+      const base = SIGNATURE_BANNERS[eventId] || null;
+      const template =
+        customMeta && typeof customMeta === "object"
+          ? { ...(base || {}), ...customMeta }
+          : base;
+      if (!template || !template.title) return null;
+      const urgent = URGENT_BANNER_IDS.has(eventId);
       return emitBanner(eventId, timeSec, template, urgent);
     },
 
     /**
      * Evaluates current slots, two-hand combos, and special triggers (amaterasu,
-     * fireBreath, punch) and returns the highest-priority banner event (or `null`).
+     * fireBreath, punch, tsukuyomi, calligraphy ignite, seal finisher) and
+     * returns the highest-priority banner event (or `null`).
      *
      * @param {number} timeSec Current elapsed time in seconds
      * @param {{
@@ -873,16 +1012,48 @@ export function createJutsuChainTracker({ windowSec = 2.5, sameEventCooldownSec 
      *   combos?: object,
      *   fireBreathActive?: boolean,
      *   amaterasuTriggered?: boolean,
-     *   punchTriggered?: boolean
+     *   punchTriggered?: boolean,
+     *   tsukuyomiTriggered?: boolean,
+     *   calligraphyIgnited?: boolean,
+     *   sealCompleted?: boolean
      * }} state
      */
     update(timeSec, state = {}) {
       pruneHistory(timeSec);
-      const { slots = [], combos = null, fireBreathActive = false, amaterasuTriggered = false, punchTriggered = false } = state;
+      const {
+        slots = [],
+        combos = null,
+        fireBreathActive = false,
+        amaterasuTriggered = false,
+        punchTriggered = false,
+        tsukuyomiTriggered = false,
+        calligraphyIgnited = false,
+        sealCompleted = false,
+      } = state;
 
       // 1. Urgent discrete triggers first
+      if (tsukuyomiTriggered) {
+        const b = emitBanner("tsukuyomi", timeSec, SIGNATURE_BANNERS.tsukuyomi, true);
+        if (b) return b;
+      }
+
+      if (sealCompleted) {
+        const b = emitBanner("seal_complete", timeSec, SIGNATURE_BANNERS.seal_complete, true);
+        if (b) return b;
+      }
+
       if (amaterasuTriggered) {
         const b = emitBanner("amaterasu", timeSec, SIGNATURE_BANNERS.amaterasu, true);
+        if (b) return b;
+      }
+
+      if (calligraphyIgnited) {
+        const b = emitBanner(
+          "calligraphy_ignite",
+          timeSec,
+          SIGNATURE_BANNERS.calligraphy_ignite,
+          true
+        );
         if (b) return b;
       }
 

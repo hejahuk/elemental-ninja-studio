@@ -66,6 +66,14 @@ export function createSoundEngine() {
   let lastLaunchTime = -10;
   let lastPoofTime = -10;
   let lastAmaterasuTime = -10;
+  let lastTsukuyomiTime = -10;
+  let lastImpactTime = -10;
+  let lastTargetHitTime = -10;
+  let lastKunaiDeflectTime = -10;
+  let lastBoulderShatterTime = -10;
+  let lastSealStepTime = -10;
+  let lastSealCompleteTime = -10;
+  let lastCalligraphyIgniteTime = -10;
 
   function createNoiseBuffer(audioCtx) {
     const length = audioCtx.sampleRate * 2;
@@ -678,6 +686,354 @@ export function createSoundEngine() {
       osc.connect(env).connect(masterGain);
       osc.start(now);
       osc.stop(now + dur + 0.02);
+    },
+
+    /** Deep eerie resonant temple bell / gong for Tsukuyomi World activation. */
+    playTsukuyomiBell() {
+      if (!enabled || !initialized || !ac || ac.state !== "running") return;
+      const now = ac.currentTime;
+      if (now - lastTsukuyomiTime < 0.85) return;
+      lastTsukuyomiTime = now;
+
+      // Deep dark fundamental + eerie detuned inharmonic bronze bell partials
+      const partials = [
+        { freq: 98, endFreq: 92, type: "sine", gain: 0.34, dur: 1.95 },
+        { freq: 196.8, endFreq: 192, type: "triangle", gain: 0.18, dur: 1.65 },
+        { freq: 294.5, endFreq: 288, type: "sine", gain: 0.12, dur: 1.35 },
+        { freq: 468, endFreq: 454, type: "sine", gain: 0.08, dur: 1.1 },
+      ];
+
+      for (const p of partials) {
+        const osc = ac.createOscillator();
+        osc.type = p.type;
+        osc.frequency.setValueAtTime(p.freq, now);
+        osc.frequency.exponentialRampToValueAtTime(p.endFreq, now + p.dur);
+
+        const env = ac.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(p.gain, now + 0.018);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + p.dur);
+
+        osc.connect(env).connect(masterGain);
+        osc.start(now);
+        osc.stop(now + p.dur + 0.04);
+      }
+
+      // Subtle bronze strike transient
+      const strike = ac.createBufferSource();
+      strike.buffer = noiseBuffer;
+
+      const strikeBP = ac.createBiquadFilter();
+      strikeBP.type = "bandpass";
+      strikeBP.frequency.setValueAtTime(1400, now);
+      strikeBP.frequency.exponentialRampToValueAtTime(420, now + 0.28);
+      strikeBP.Q.value = 3.2;
+
+      const strikeEnv = ac.createGain();
+      strikeEnv.gain.setValueAtTime(0.0001, now);
+      strikeEnv.gain.linearRampToValueAtTime(0.18, now + 0.008);
+      strikeEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+
+      strike.connect(strikeBP).connect(strikeEnv).connect(masterGain);
+      strike.start(now);
+      strike.stop(now + 0.35);
+    },
+
+    /** Punchy sub-bass drop + crisp transient snap for Sakuga impact frames. */
+    playImpactHit() {
+      if (!enabled || !initialized || !ac || ac.state !== "running") return;
+      const now = ac.currentTime;
+      if (now - lastImpactTime < 0.16) return;
+      lastImpactTime = now;
+
+      const sub = ac.createOscillator();
+      sub.type = "sine";
+      sub.frequency.setValueAtTime(145, now);
+      sub.frequency.exponentialRampToValueAtTime(30, now + 0.26);
+
+      const subEnv = ac.createGain();
+      subEnv.gain.setValueAtTime(0.0001, now);
+      subEnv.gain.linearRampToValueAtTime(0.45, now + 0.008);
+      subEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+
+      sub.connect(subEnv).connect(masterGain);
+      sub.start(now);
+      sub.stop(now + 0.34);
+
+      // Crisp Sakuga ink-snap transient
+      const snap = ac.createBufferSource();
+      snap.buffer = noiseBuffer;
+
+      const hp = ac.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(1850, now);
+
+      const snapEnv = ac.createGain();
+      snapEnv.gain.setValueAtTime(0.0001, now);
+      snapEnv.gain.linearRampToValueAtTime(0.32, now + 0.004);
+      snapEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+
+      snap.connect(hp).connect(snapEnv).connect(masterGain);
+      snap.start(now);
+      snap.stop(now + 0.11);
+    },
+
+    /** Bright ascending arcade target-hit chime scaled by `comboMultiplier` (1..5+). */
+    playTargetHit(comboMultiplier = 1) {
+      if (!enabled || !initialized || !ac || ac.state !== "running") return;
+      const now = ac.currentTime;
+      if (now - lastTargetHitTime < 0.065) return;
+      lastTargetHitTime = now;
+
+      const step = clamp(Math.round(Number(comboMultiplier) || 1) - 1, 0, 7);
+      // Ascending pentatonic root frequencies (C5, D5, E5, G5, A5, C6, D6, E6)
+      const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+      const baseFreq = pentatonic[step];
+
+      const osc1 = ac.createOscillator();
+      osc1.type = "triangle";
+      osc1.frequency.setValueAtTime(baseFreq, now);
+      osc1.frequency.exponentialRampToValueAtTime(baseFreq * 1.5, now + 0.11);
+
+      const env1 = ac.createGain();
+      env1.gain.setValueAtTime(0.0001, now);
+      env1.gain.linearRampToValueAtTime(0.24, now + 0.008);
+      env1.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+
+      osc1.connect(env1).connect(masterGain);
+      osc1.start(now);
+      osc1.stop(now + 0.24);
+
+      const osc2 = ac.createOscillator();
+      osc2.type = "sine";
+      osc2.frequency.setValueAtTime(baseFreq * 2, now + 0.035);
+
+      const env2 = ac.createGain();
+      env2.gain.setValueAtTime(0.0001, now + 0.035);
+      env2.gain.linearRampToValueAtTime(0.14, now + 0.045);
+      env2.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+
+      osc2.connect(env2).connect(masterGain);
+      osc2.start(now + 0.035);
+      osc2.stop(now + 0.26);
+    },
+
+    /** High metallic ring / steel clang for kunai deflection. */
+    playKunaiDeflect() {
+      if (!enabled || !initialized || !ac || ac.state !== "running") return;
+      const now = ac.currentTime;
+      if (now - lastKunaiDeflectTime < 0.075) return;
+      lastKunaiDeflectTime = now;
+
+      const freqs = [2420, 3860, 5540];
+      freqs.forEach((f, idx) => {
+        const osc = ac.createOscillator();
+        osc.type = idx === 0 ? "triangle" : "sine";
+        osc.frequency.setValueAtTime(f, now);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.94, now + 0.26);
+
+        const env = ac.createGain();
+        const peak = idx === 0 ? 0.2 : idx === 1 ? 0.13 : 0.08;
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(peak, now + 0.004);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.24 + idx * 0.04);
+
+        osc.connect(env).connect(masterGain);
+        osc.start(now);
+        osc.stop(now + 0.34);
+      });
+
+      const clink = ac.createBufferSource();
+      clink.buffer = noiseBuffer;
+      const hp = ac.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 3400;
+
+      const cEnv = ac.createGain();
+      cEnv.gain.setValueAtTime(0.0001, now);
+      cEnv.gain.linearRampToValueAtTime(0.22, now + 0.003);
+      cEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+
+      clink.connect(hp).connect(cEnv).connect(masterGain);
+      clink.start(now);
+      clink.stop(now + 0.08);
+    },
+
+    /** Heavy low impact rumble + crumbling rocky burst for Armored Boulder shatter. */
+    playBoulderShatter() {
+      if (!enabled || !initialized || !ac || ac.state !== "running") return;
+      const now = ac.currentTime;
+      if (now - lastBoulderShatterTime < 0.14) return;
+      lastBoulderShatterTime = now;
+
+      const thud = ac.createOscillator();
+      thud.type = "sine";
+      thud.frequency.setValueAtTime(118, now);
+      thud.frequency.exponentialRampToValueAtTime(28, now + 0.34);
+
+      const thudEnv = ac.createGain();
+      thudEnv.gain.setValueAtTime(0.0001, now);
+      thudEnv.gain.linearRampToValueAtTime(0.42, now + 0.01);
+      thudEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+
+      thud.connect(thudEnv).connect(masterGain);
+      thud.start(now);
+      thud.stop(now + 0.4);
+
+      // Layered rocky crack & debris crumble
+      const debris = ac.createBufferSource();
+      debris.buffer = noiseBuffer;
+
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(920, now);
+      bp.frequency.exponentialRampToValueAtTime(190, now + 0.42);
+      bp.Q.value = 0.9;
+
+      const dEnv = ac.createGain();
+      dEnv.gain.setValueAtTime(0.0001, now);
+      dEnv.gain.linearRampToValueAtTime(0.36, now + 0.015);
+      dEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+
+      debris.connect(bp).connect(dEnv).connect(masterGain);
+      debris.start(now);
+      debris.stop(now + 0.48);
+    },
+
+    /** Crisp ninja hand-seal clap/click + ascending confirmation pip for `stepIndex` (0..4+). */
+    playSealStep(stepIndex = 0) {
+      if (!enabled || !initialized || !ac || ac.state !== "running") return;
+      const now = ac.currentTime;
+      if (now - lastSealStepTime < 0.055) return;
+      lastSealStepTime = now;
+
+      const idx = clamp(Math.round(Number(stepIndex) || 0), 0, 6);
+      const notes = [440, 493.88, 587.33, 659.25, 783.99, 880, 1046.5];
+      const freq = notes[idx];
+
+      // Crisp woody hand-seal click transient
+      const clap = ac.createBufferSource();
+      clap.buffer = noiseBuffer;
+
+      const clapBP = ac.createBiquadFilter();
+      clapBP.type = "bandpass";
+      clapBP.frequency.setValueAtTime(1650 + idx * 140, now);
+      clapBP.Q.value = 2.4;
+
+      const clapEnv = ac.createGain();
+      clapEnv.gain.setValueAtTime(0.0001, now);
+      clapEnv.gain.linearRampToValueAtTime(0.24, now + 0.004);
+      clapEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+
+      clap.connect(clapBP).connect(clapEnv).connect(masterGain);
+      clap.start(now);
+      clap.stop(now + 0.07);
+
+      // Ascending crisp seal tone
+      const osc = ac.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.18, now + 0.09);
+
+      const env = ac.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.2, now + 0.006);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+
+      osc.connect(env).connect(masterGain);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    },
+
+    /** Rising triumphant ninja chord + chakra flourish when a Hand-Seal chain completes. */
+    playSealComplete() {
+      if (!enabled || !initialized || !ac || ac.state !== "running") return;
+      const now = ac.currentTime;
+      if (now - lastSealCompleteTime < 0.35) return;
+      lastSealCompleteTime = now;
+
+      const chord = [523.25, 659.25, 783.99, 1046.5];
+      chord.forEach((freq, i) => {
+        const start = now + i * 0.055;
+        const osc = ac.createOscillator();
+        osc.type = i === chord.length - 1 ? "triangle" : "sine";
+        osc.frequency.setValueAtTime(freq, start);
+
+        const env = ac.createGain();
+        env.gain.setValueAtTime(0.0001, start);
+        env.gain.linearRampToValueAtTime(i === chord.length - 1 ? 0.22 : 0.16, start + 0.015);
+        env.gain.exponentialRampToValueAtTime(0.0001, start + 0.48);
+
+        osc.connect(env).connect(masterGain);
+        osc.start(start);
+        osc.stop(start + 0.52);
+      });
+
+      // Energetic chakra whoosh backing the chord
+      const whoosh = ac.createBufferSource();
+      whoosh.buffer = noiseBuffer;
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(480, now);
+      bp.frequency.exponentialRampToValueAtTime(2200, now + 0.24);
+      bp.frequency.exponentialRampToValueAtTime(700, now + 0.52);
+      bp.Q.value = 1.8;
+
+      const wEnv = ac.createGain();
+      wEnv.gain.setValueAtTime(0.0001, now);
+      wEnv.gain.linearRampToValueAtTime(0.22, now + 0.08);
+      wEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.54);
+
+      whoosh.connect(bp).connect(wEnv).connect(masterGain);
+      whoosh.start(now);
+      whoosh.stop(now + 0.56);
+    },
+
+    /** Shimmering ember whoosh + sparkling chime cascade for Calligraphy Ignite & Shatter. */
+    playCalligraphyIgnite() {
+      if (!enabled || !initialized || !ac || ac.state !== "running") return;
+      const now = ac.currentTime;
+      if (now - lastCalligraphyIgniteTime < 0.3) return;
+      lastCalligraphyIgniteTime = now;
+
+      // Rising airy fire-ember whoosh
+      const whoosh = ac.createBufferSource();
+      whoosh.buffer = noiseBuffer;
+
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(620, now);
+      bp.frequency.exponentialRampToValueAtTime(2800, now + 0.18);
+      bp.frequency.exponentialRampToValueAtTime(840, now + 0.48);
+      bp.Q.value = 1.6;
+
+      const wEnv = ac.createGain();
+      wEnv.gain.setValueAtTime(0.0001, now);
+      wEnv.gain.linearRampToValueAtTime(0.26, now + 0.03);
+      wEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+
+      whoosh.connect(bp).connect(wEnv).connect(masterGain);
+      whoosh.start(now);
+      whoosh.stop(now + 0.54);
+
+      // Sparkling high-harmonic ember scatter
+      const sparkles = [1174.66, 1567.98, 2093.0];
+      sparkles.forEach((freq, i) => {
+        const t0 = now + i * 0.045;
+        const osc = ac.createOscillator();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, t0);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.12, t0 + 0.22);
+
+        const env = ac.createGain();
+        env.gain.setValueAtTime(0.0001, t0);
+        env.gain.linearRampToValueAtTime(0.11, t0 + 0.01);
+        env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.26);
+
+        osc.connect(env).connect(masterGain);
+        osc.start(t0);
+        osc.stop(t0 + 0.28);
+      });
     },
 
     /** Safely shuts down the AudioContext if the studio is torn down. */

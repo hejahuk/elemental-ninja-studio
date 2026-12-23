@@ -11,6 +11,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, dist2D, lerp, randRange, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 
@@ -70,7 +71,7 @@ function getSpritesForPalette(pal) {
   const key = `${pal.core.join(",")}|${pal.primary.join(",")}|${pal.outer.join(",")}`;
   let entry = spriteCache.get(key);
   if (!entry) {
-    if (spriteCache.size > 10) spriteCache.clear();
+    if (spriteCache.size > 24) spriteCache.clear();
     entry = {
       halo: createRadialSprite(128, [
         [0.0, rgba(pal.core, 0.92)],
@@ -167,6 +168,8 @@ export function createLightningInstance() {
   let sparkAcc = 0;
   let flareBoost = 0;
   let lastScale = 1;
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   let anchors = null; // { tip8, tip12, tip16, palm, center }
   let prevCenter = null;
@@ -187,7 +190,7 @@ export function createLightningInstance() {
     return { tip8, tip12, tip16, palm, center };
   }
 
-  function rebuildBolts(a, scale, q) {
+  function rebuildBolts(a, scale, q, densityMult = 1) {
     if (!a) return;
     const depth = q.lightningBoltDepth || (q.fireTongueCount >= 6 ? 4 : 3);
     const pairs = [
@@ -199,7 +202,7 @@ export function createLightningInstance() {
       [a.palm, a.tip16, 0.92],
     ];
 
-    const targetBolts = q.lightningBolts || 6;
+    const targetBolts = scaleParticleCap(q.lightningBolts || 6, densityMult, 3, pairs.length);
     const activePairs = pairs.slice(0, clamp(targetBolts, 3, pairs.length));
 
     bolts = activePairs.map(([p1, p2, weight]) => {
@@ -213,7 +216,7 @@ export function createLightningInstance() {
     });
 
     // Spawn crackling outward fork tendrils from fingertips / center
-    const forkCount = Math.max(2, Math.min(5, Math.round(targetBolts * 0.45)));
+    const forkCount = clamp(Math.round((q.lightningBolts || 6) * 0.45 * densityMult), 2, 9);
     const origins = [a.tip8, a.tip12, a.tip16, a.center];
     forks = [];
     for (let i = 0; i < forkCount; i++) {
@@ -273,6 +276,8 @@ export function createLightningInstance() {
       prevCenter = null;
       smoothVel.x = 0;
       smoothVel.y = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
     hasLiveVisuals(intensity) {
@@ -286,7 +291,7 @@ export function createLightningInstance() {
       if (!anchors) return;
       prevCenter = { x: anchors.center.x, y: anchors.center.y };
       flareBoost = 1.0;
-      rebuildBolts(anchors, lastScale, q);
+      rebuildBolts(anchors, lastScale, q, 1);
 
       const maxSparks = q.lightningMaxSparks ?? q.fireMaxSparks ?? 56;
       const burst = Math.min(22, Math.round(maxSparks * 0.4));
@@ -305,10 +310,14 @@ export function createLightningInstance() {
       }
     },
 
-    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium) {
+    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium, meta = null, theme = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
-      const maxSparks = q.lightningMaxSparks ?? q.fireMaxSparks ?? 56;
+      const mods = resolveEffectModifiers(meta, theme || (meta && meta.theme), lastVoiceBoost, lastBuilder);
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
+
+      const maxSparks = scaleParticleCap(q.lightningMaxSparks ?? q.fireMaxSparks ?? 56, mods.densityMult, 12, 160);
 
       if (sparks.length > maxSparks) {
         sparks.splice(0, sparks.length - maxSparks);
@@ -333,10 +342,12 @@ export function createLightningInstance() {
 
       flareBoost = Math.max(0, flareBoost - dt * 3.2);
 
-      // Re-snap jagged lightning arcs at ~28 Hz for crisp anime crackling feel
-      boltRegenTimer -= dt;
+      const scale = lastScale * mods.scaleBoost;
+
+      // Re-snap jagged lightning arcs at ~28 Hz (scaled by swirlScale for crackling intensity)
+      boltRegenTimer -= dt * mods.swirlMult;
       if (anchors && intensity > 0.02 && boltRegenTimer <= 0) {
-        rebuildBolts(anchors, lastScale, q);
+        rebuildBolts(anchors, scale, q, mods.densityMult);
         boltRegenTimer = randRange(0.026, 0.044);
       }
 
@@ -344,17 +355,21 @@ export function createLightningInstance() {
       const motionBoost = clamp(speed / (360 * lastScale), 0, 2.4);
 
       if (isActive && anchors && intensity > 0.08) {
-        const sparkRate = (q.lightningSparkRate ?? q.fireSparkRate ?? 42) * (1 + motionBoost * 1.45 + flareBoost * 0.7);
+        const sparkRate =
+          (q.lightningSparkRate ?? q.fireSparkRate ?? 42) *
+          (1 + motionBoost * 1.45 + flareBoost * 0.7) *
+          mods.densityMult;
         sparkAcc += sparkRate * intensity * dt;
         let count = Math.min(Math.floor(sparkAcc), maxSparks);
         sparkAcc = Math.max(0, sparkAcc - Math.floor(sparkAcc));
         const origins = [anchors.tip8, anchors.tip12, anchors.tip16, anchors.center];
         while (count-- > 0) {
           const origin = origins[Math.floor(Math.random() * origins.length)];
-          spawnSpark(origin, lastScale, smoothVel, maxSparks, false);
+          spawnSpark(origin, scale, smoothVel, maxSparks, false);
         }
       }
 
+      const gravityBias = (mods.gravityMult - 1) * 140 * scale;
       for (let i = sparks.length - 1; i >= 0; i--) {
         const s = sparks[i];
         s.age += dt;
@@ -364,21 +379,26 @@ export function createLightningInstance() {
         }
         s.px = s.x;
         s.py = s.y;
+        s.vy += gravityBias * dt;
         s.vx *= Math.exp(-3.4 * dt);
         s.vy *= Math.exp(-3.4 * dt);
-        const jitterX = Math.sin(time * 42 + s.zigPhase) * s.zigAmp;
-        const jitterY = Math.cos(time * 38 - s.zigPhase) * s.zigAmp;
+        const jitterX = Math.sin(time * 42 * mods.swirlMult + s.zigPhase) * s.zigAmp;
+        const jitterY = Math.cos(time * 38 * mods.swirlMult - s.zigPhase) * s.zigAmp;
         s.x += (s.vx + jitterX) * dt;
         s.y += (s.vy + jitterY) * dt;
       }
     },
 
-    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null) {
+    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null, meta = null) {
       if (!anchors && sparks.length === 0) return;
 
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
       const pal = resolvePalette(theme);
       const sprites = getSpritesForPalette(pal);
-      const scale = lastScale;
+      const scale = lastScale * mods.scaleBoost;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
 
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
@@ -386,48 +406,49 @@ export function createLightningInstance() {
       if (anchors && intensity > 0.01) {
         const flicker =
           0.84 +
-          0.16 * Math.sin(time * 47.0) +
-          0.12 * Math.cos(time * 83.0 + 1.4) +
+          0.16 * Math.sin(time * 47.0 * swirlMult) +
+          0.12 * Math.cos(time * 83.0 * swirlMult + 1.4) +
           flareBoost * 0.45;
         const { tip8, tip12, tip16, center } = anchors;
 
         // 1. Subtle additive electric flash halo
-        const haloR = 108 * scale * flicker * (0.62 + 0.38 * intensity);
+        const haloR = 108 * scale * flicker * (0.62 + 0.38 * intensity) * clamp(0.68 + 0.32 * glowMult, 0.55, 1.8);
         if (sprites.halo) {
-          ctx.globalAlpha = clamp(intensity * (0.64 + flareBoost * 0.35), 0, 1);
+          ctx.globalAlpha = clamp(intensity * (0.64 + flareBoost * 0.35) * glowMult, 0, 1);
           ctx.drawImage(sprites.halo, center.x - haloR, center.y - haloR, haloR * 2, haloR * 2);
 
           // Small discharge glows at each fingertip
-          const tipR = 32 * scale * flicker;
-          ctx.globalAlpha = clamp(intensity * 0.56, 0, 1);
+          const tipR = 32 * scale * flicker * clamp(0.72 + 0.28 * glowMult, 0.6, 1.6);
+          ctx.globalAlpha = clamp(intensity * 0.56 * glowMult, 0, 1);
           for (const tip of [tip8, tip12, tip16]) {
             ctx.drawImage(sprites.halo, tip.x - tipR, tip.y - tipR, tipR * 2, tipR * 2);
           }
         }
 
         // 2. Recursive midpoint-displacement jagged lightning arcs
+        const arcAlphaMult = clamp(0.6 + 0.4 * glowMult, 0.55, 1.35);
         for (let i = 0; i < bolts.length; i++) {
           const b = bolts[i];
-          strokeBolt(ctx, b.pts, pal, b.width, clamp(intensity * b.alpha, 0, 1));
+          strokeBolt(ctx, b.pts, pal, b.width, clamp(intensity * b.alpha * arcAlphaMult, 0, 1));
         }
         for (let i = 0; i < forks.length; i++) {
           const f = forks[i];
-          strokeBolt(ctx, f.pts, pal, f.width, clamp(intensity * f.alpha * 0.85, 0, 1));
+          strokeBolt(ctx, f.pts, pal, f.width, clamp(intensity * f.alpha * 0.85 * arcAlphaMult, 0, 1));
         }
 
         // 3. Bright white-cyan pulsing Chidori core + star spikes
-        const coreR = 30 * scale * intensity * clamp(flicker, 0.75, 1.45);
+        const coreR = 30 * scale * intensity * clamp(flicker, 0.75, 1.45) * clamp(0.75 + 0.25 * glowMult, 0.65, 1.5);
         if (sprites.core) {
-          ctx.globalAlpha = clamp(intensity * (0.95 + flareBoost * 0.2), 0, 1);
+          ctx.globalAlpha = clamp(intensity * (0.95 + flareBoost * 0.2) * clamp(glowMult * 0.6 + 0.4, 0.6, 1.25), 0, 1);
           ctx.drawImage(sprites.core, center.x - coreR, center.y - coreR, coreR * 2, coreR * 2);
         }
 
         // Crisp electric cross-glint rays on the Chidori core
         ctx.save();
         ctx.translate(center.x, center.y);
-        ctx.rotate(time * 4.5);
-        const rayLen = coreR * (1.45 + 0.35 * Math.sin(time * 32));
-        ctx.strokeStyle = rgba(pal.core, clamp(intensity * 0.85, 0, 1));
+        ctx.rotate(time * 4.5 * swirlMult);
+        const rayLen = coreR * (1.45 + 0.35 * Math.sin(time * 32 * swirlMult));
+        ctx.strokeStyle = rgba(pal.core, clamp(intensity * 0.85 * glowMult, 0, 1));
         ctx.lineWidth = Math.max(1.2, 2.0 * scale);
         ctx.lineCap = "round";
         for (let k = 0; k < 4; k++) {
@@ -451,7 +472,7 @@ export function createLightningInstance() {
 
         const segLen = Math.hypot(s.x - s.px, s.y - s.py);
         if (segLen > 1.2) {
-          ctx.globalAlpha = clamp(alpha * 0.9, 0, 1);
+          ctx.globalAlpha = clamp(alpha * 0.9 * clamp(glowMult * 0.5 + 0.5, 0.6, 1.3), 0, 1);
           ctx.strokeStyle = t < 0.45 ? rgba(pal.core, 1) : rgba(pal.primary, 1);
           ctx.lineWidth = Math.max(1.0, r * 0.48);
           ctx.beginPath();
@@ -461,7 +482,7 @@ export function createLightningInstance() {
         }
 
         if (sprites.spark) {
-          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.globalAlpha = clamp(alpha * clamp(glowMult * 0.6 + 0.4, 0.6, 1.3), 0, 1);
           ctx.drawImage(sprites.spark, s.x - r * 1.6, s.y - r * 1.6, r * 3.2, r * 3.2);
         }
       }

@@ -172,18 +172,19 @@ function computeFourFingerStraightness(points) {
 }
 
 /**
- * Classifies a single hand's raw gesture.
+ * Classifies a single hand's raw gesture plus Pinch state for Chakra Calligraphy.
  * Priority:
  *   1. Eye cover override (ONLY when 2 fingertips are right over an eye socket
  *      or nose bridge, OR a flat open palm—never a cupped Rasengan hand—is
  *      directly over an eye / nose bridge)
- *   2. 1 Finger Up (Index only, thumb ignored) -> Fireball ("one_finger")
+ *   2. 1 Finger Up (Index only, thumb NOT tightly pinched to index) -> Fireball ("one_finger")
  *   3. 2 Fingers Up (Index + Middle, away from eye) -> Water ("two_fingers")
- *   4. 3 Fingers Up (Index + Middle + Ring, Pinky down) -> Lightning ("three_fingers")
- *   5. Cupped Hand (all 5 fingers gently curved, thumb spread) -> Rasengan ("cupped_hand")
+ *   4. Cupped Hand (all 5 fingers gently curved, thumb spread) -> Rasengan ("cupped_hand")
+ *   5. 3 Fingers Up (Index + Middle + Ring, Pinky down) -> Lightning ("three_fingers")
  *   6. 4 Fingers Up (Index + Middle + Ring + Pinky straight, thumb tucked or flat open) -> Wind ("four_fingers")
  *   7. Closed Fist (all 4 main fingers curled tightly into palm) -> Chakra Fist ("closed_fist")
- *   8. Otherwise -> Idle ("idle")
+ *   8. Otherwise -> Idle ("idle"), with `isPinching: true` when thumb tip (4) & index tip (8)
+ *      touch (`pinchRatio < 0.36`) while middle/ring/pinky are relaxed or softly fanned.
  */
 export function classifyHandGesture(points, palmCenter, palmScale, settings, eyeProximity) {
   if (!points || points.length < 21) {
@@ -193,6 +194,9 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
       targetEyeKey: null,
       coveredEyes: [],
       bridgeCovered: false,
+      isPinching: false,
+      pinchPoint: { x: 0, y: 0 },
+      pinchStrength: 0,
     };
   }
 
@@ -200,6 +204,20 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
   const safeScale = Math.max(24, palmScale || 100);
   const ratio = TRACKING_CONFIG.fingerExtendedRatio;
   const fistRatio = TRACKING_CONFIG.fistCurledRatio || 1.04;
+  const pinchThreshold = TRACKING_CONFIG.pinchThresholdRatio || 0.36;
+
+  // Pinch geometry between thumb tip (4) and index tip (8)
+  const pinchDenom = Math.max(typeof palmScale === "number" && palmScale > 0 ? palmScale : safeScale, 1);
+  const pinchDist = dist2D(points[4], points[8]);
+  const pinchRatio = pinchDist / pinchDenom;
+  const pinchPoint = {
+    x: (points[4].x + points[8].x) * 0.5,
+    y: (points[4].y + points[8].y) * 0.5,
+  };
+  const rawPinch = pinchRatio < pinchThreshold;
+  const rawPinchStrength = rawPinch
+    ? clamp((pinchThreshold - pinchRatio) / (pinchThreshold * 0.78), 0.15, 1)
+    : 0;
 
   const isFingerUp = (pipIdx, tipIdx) => {
     const dTip = dist2D(wrist, points[tipIdx]);
@@ -247,18 +265,24 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
         targetEyeKey: eyeProximity.eyeKey || coveredEyes[0] || "right",
         coveredEyes,
         bridgeCovered: Boolean(eyeProximity.bridgeCovered),
+        isPinching: false,
+        pinchPoint,
+        pinchStrength: 0,
       };
     }
   }
 
-  // 2. 1 Finger Up (Index only, thumb ignored) -> Fireball
-  if (indexUp && !middleUp && !ringUp && !pinkyUp) {
+  // 2. 1 Finger Up (Index only, thumb ignored UNLESS thumb+index pinch tightly for Calligraphy) -> Fireball
+  if (indexUp && !middleUp && !ringUp && !pinkyUp && !rawPinch) {
     return {
       gesture: "one_finger",
       cuppedScore,
       targetEyeKey: null,
       coveredEyes: [],
       bridgeCovered: false,
+      isPinching: false,
+      pinchPoint,
+      pinchStrength: 0,
     };
   }
 
@@ -270,6 +294,9 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
       targetEyeKey: null,
       coveredEyes: [],
       bridgeCovered: false,
+      isPinching: false,
+      pinchPoint,
+      pinchStrength: 0,
     };
   }
 
@@ -289,6 +316,9 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
       targetEyeKey: null,
       coveredEyes: [],
       bridgeCovered: false,
+      isPinching: false,
+      pinchPoint,
+      pinchStrength: 0,
     };
   }
 
@@ -300,6 +330,9 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
       targetEyeKey: null,
       coveredEyes: [],
       bridgeCovered: false,
+      isPinching: false,
+      pinchPoint,
+      pinchStrength: 0,
     };
   }
 
@@ -313,6 +346,9 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
         targetEyeKey: null,
         coveredEyes: [],
         bridgeCovered: false,
+        isPinching: false,
+        pinchPoint,
+        pinchStrength: 0,
       };
     }
   }
@@ -353,6 +389,9 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
           targetEyeKey: null,
           coveredEyes: [],
           bridgeCovered: false,
+          isPinching: false,
+          pinchPoint,
+          pinchStrength: 0,
         };
       }
     }
@@ -364,5 +403,8 @@ export function classifyHandGesture(points, palmCenter, palmScale, settings, eye
     targetEyeKey: null,
     coveredEyes: [],
     bridgeCovered: false,
+    isPinching: rawPinch,
+    pinchPoint,
+    pinchStrength: rawPinch ? rawPinchStrength : 0,
   };
 }

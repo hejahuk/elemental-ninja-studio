@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Elemental Ninja Studio — Dual-Hand &amp; Eye Tracking Anime VFX</title>
+  <title>Elemental Ninja Studio — Dual-Hand, Eye &amp; Cinematics Anime VFX</title>
   <meta
     name="description"
-    content="Real-time dual-hand and face/eye webcam tracking with Fireball, Water, Chidori Lightning, Wind Vortex, Rasengan, Chakra Fist, Elemental Fusions, Fire Breath, Dojutsu Eyes, and .webm Video Recording."
+    content="Real-time dual-hand and face/eye webcam tracking with 6 hand elements, Elemental Fusions, 7 Dojutsu styles, Tsukuyomi World, Susanoo &amp; Tailed-Beast Aura, Pinch Chakra Calligraphy, Arcade Mini-Games, Mic Shout Boost, Voice Commands, 3-Panel Manga Photo Booth, and Custom Element Builder."
   />
   <meta name="theme-color" content="#7c3aed" />
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
@@ -14,17 +14,17 @@
   <link rel="stylesheet" href="./styles/main.css" />
 </head>
 <body>
-  <!-- Full-viewport webcam / demo stage + transparent HTML5 Canvas overlay -->
+  <!-- Full-viewport webcam stage + transparent HTML5 Canvas overlay -->
   <main class="stage" id="stage" data-bg="webcam">
     <video id="webcam" class="mirrored" playsinline autoplay muted></video>
-    <canvas id="fx-canvas" aria-label="Interactive dual-hand and eye anime VFX overlay"></canvas>
+    <canvas id="fx-canvas" aria-label="Interactive dual-hand, eye, and cinematic anime VFX overlay"></canvas>
     <div class="stage-vignette" aria-hidden="true"></div>
   </main>
 
-  <!-- White flash layer for Snapshot PNG & Shadow Clone POOF -->
+  <!-- White flash layer for Snapshot PNG, Manga Panel Capture & Shadow Clone POOF -->
   <div class="shutter-flash" id="shutter-flash" aria-hidden="true"></div>
 
-  <!-- Centered 3-2-1 Pose Countdown Overlay -->
+  <!-- Centered 3-2-1 Pose Countdown & Manga Booth Overlay -->
   <div class="countdown-overlay" id="countdownOverlay" aria-live="assertive" aria-hidden="true">
     <div class="countdown-ring">
       <span class="countdown-number" id="countdownNumber">3</span>
@@ -43,7 +43,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <!-- Top-left compact status pill: Hand 1, Hand 2, Eye, Camera/Demo, FPS -->
+  <!-- Top-left compact status pill: Hand 1, Hand 2, Eye, Camera, FPS -->
   <header class="status-pill" id="status-pill" aria-live="polite">
     <span class="status-badge">
       <span class="state-dot" id="h1-dot" data-state="idle"></span>
@@ -68,7 +68,57 @@
     <span class="fps-readout" id="fps-readout">-- FPS</span>
   </header>
 
-  <!-- Top-right utility buttons: Snapshot PNG, 3s Timer, Record Video, Settings Drawer -->
+  <!-- Live HUD Stack (pointer-events: none; stacked cleanly below status bar) -->
+  <div class="hud-stack" id="hud-stack">
+    <!-- Arcade Mini-Game HUD (hidden when arcadeMode === 'off') -->
+    <div class="arcade-hud" id="arcadeHud" role="status" aria-live="polite" aria-hidden="true">
+      <div class="arcade-hud-row">
+        <span class="arcade-mode-tag" id="arcadeModeTag">TARGET PRACTICE</span>
+        <div class="arcade-metric">
+          <span class="arcade-metric-label">SCORE</span>
+          <span class="arcade-metric-value" id="arcadeScore">0</span>
+        </div>
+        <span class="arcade-combo-badge" id="arcadeComboBadge" aria-hidden="true">x2</span>
+        <div class="arcade-metric arcade-metric-best">
+          <span class="arcade-metric-label">BEST</span>
+          <span class="arcade-metric-value" id="arcadeHighScore">0</span>
+        </div>
+      </div>
+
+      <div class="arcade-targets-stats" id="arcadeTargetsStats">
+        <span class="arcade-stat-chip">Hits <strong id="arcadeHitsCount">0</strong></span>
+        <span class="arcade-stat-chip">Deflects <strong id="arcadeDeflectsCount">0</strong></span>
+        <span class="arcade-stat-chip">Shatters <strong id="arcadeShattersCount">0</strong></span>
+      </div>
+
+      <div class="arcade-seals-panel" id="arcadeSealsPanel" aria-hidden="true">
+        <div class="arcade-seal-chain" id="arcadeSealChain"></div>
+        <div class="arcade-timer-row">
+          <span class="arcade-round-label" id="arcadeRoundLabel">Round 1</span>
+          <div class="arcade-timer-track" aria-hidden="true">
+            <div class="arcade-timer-fill" id="arcadeTimerFill"></div>
+          </div>
+          <span class="arcade-timer-label" id="arcadeTimerLabel">12.0s</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mic Shout Boost & Voice Commands Live Pill (hidden when both off) -->
+    <div class="voice-hud" id="voiceHud" role="status" aria-live="polite" aria-hidden="true">
+      <span class="voice-hud-dot" id="voiceHudDot" aria-hidden="true"></span>
+      <div class="voice-meter-group" id="voiceHudMeterGroup">
+        <span class="voice-hud-tag">MIC</span>
+        <div class="voice-meter-track" aria-hidden="true">
+          <div class="voice-meter-fill" id="voiceHudLevelFill"></div>
+        </div>
+        <span class="voice-boost-pct" id="voiceHudBoostPct">0%</span>
+      </div>
+      <span class="voice-hud-sep" id="voiceHudSep" aria-hidden="true"></span>
+      <span class="voice-cmd-pill" id="voiceHudCmd">Voice Ready</span>
+    </div>
+  </div>
+
+  <!-- Top-right utility buttons: Snapshot PNG, 3s Timer, Manga Strip, Record Video, Settings -->
   <div class="top-right-tools">
     <button
       type="button"
@@ -102,6 +152,22 @@
 
     <button
       type="button"
+      class="icon-btn manga-btn"
+      id="manga-booth-btn"
+      title="3-Panel Manga Strip Photo Booth (G)"
+      aria-label="Start 3-Panel Manga Strip Photo Booth"
+      aria-pressed="false"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="4" y="2.5" width="16" height="19" rx="2" />
+        <line x1="4" y1="8.8" x2="20" y2="8.8" />
+        <line x1="4" y1="15.2" x2="20" y2="15.2" />
+      </svg>
+      <span class="timer-badge" aria-hidden="true">3P</span>
+    </button>
+
+    <button
+      type="button"
       class="icon-btn record-btn"
       id="record-btn"
       title="Record Video up to 15s .webm (R)"
@@ -128,11 +194,196 @@
     </button>
   </div>
 
-  <!-- Collapsible Settings Drawer (closed by default, cleanly scrollable) -->
+  <!-- Collapsible Settings Drawer (closed by default; bottom sheet on mobile) -->
   <aside class="settings-drawer" id="settings-drawer" aria-label="Effect Settings">
+    <div class="drawer-drag-bar" aria-hidden="true"></div>
     <div class="drawer-header">
       <span class="drawer-title">Studio Settings</span>
       <button type="button" class="drawer-close" id="settings-close-btn" aria-label="Close Settings">&times;</button>
+    </div>
+
+    <!-- Cinematics & Aura -->
+    <div class="setting-section drawer-card">
+      <div class="setting-label-row">
+        <span class="setting-label">Cinematics &amp; Aura</span>
+        <span class="setting-hint">Keys U, A, X</span>
+      </div>
+      <div class="toggle-group">
+        <label class="toggle-row" for="tsukuyomi-manual-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Tsukuyomi World</span>
+            <span class="toggle-row-desc">B&amp;W monochrome + Crimson Blood Moon &amp; crows</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="tsukuyomi-manual-toggle" />
+        </label>
+        <label class="toggle-row" for="tsukuyomi-auto-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Auto-Trigger (3s Mangekyō)</span>
+            <span class="toggle-row-desc">Hold Mangekyō / Dual Split 3s to enter Tsukuyomi</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="tsukuyomi-auto-toggle" checked />
+        </label>
+        <label class="toggle-row" for="impact-frames-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Sakuga Impact Frames</span>
+            <span class="toggle-row-desc">Split-second anime hit flash &amp; manga speed lines</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="impact-frames-toggle" checked />
+        </label>
+      </div>
+
+      <div class="sub-setting">
+        <div class="setting-label-row">
+          <span class="setting-label">Body Aura</span>
+          <span class="setting-hint">Key A</span>
+        </div>
+        <div class="segmented" role="group" aria-label="Body Aura">
+          <button type="button" class="seg-btn aura-mode-btn" data-aura-mode="off" aria-pressed="true">Off</button>
+          <button type="button" class="seg-btn aura-mode-btn" data-aura-mode="susanoo" aria-pressed="false">Susanoo Ribcage</button>
+          <button type="button" class="seg-btn aura-mode-btn" data-aura-mode="cloak" aria-pressed="false">Tailed-Beast Cloak</button>
+        </div>
+      </div>
+
+      <div class="toggle-group sub-setting">
+        <label class="toggle-row" for="afterimage-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Body Flicker Afterimage</span>
+            <span class="toggle-row-desc">Shunshin motion-echo mirage trails</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="afterimage-toggle" />
+        </label>
+        <label class="toggle-row" for="calligraphy-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Pinch Chakra Calligraphy</span>
+            <span class="toggle-row-desc">Pinch thumb + index to draw glowing air runes</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="calligraphy-toggle" checked />
+        </label>
+      </div>
+
+      <div class="inline-action-row">
+        <button type="button" class="btn btn-compact btn-secondary" id="calligraphy-ignite-btn" title="Ignite &amp; shatter all drawn calligraphy runes (X)">
+          Ignite &amp; Clear
+        </button>
+        <span class="inline-action-hint">Or flick open palm &bull; Key <kbd>X</kbd></span>
+      </div>
+    </div>
+
+    <!-- Arcade Mini-Games -->
+    <div class="setting-section drawer-card">
+      <div class="setting-label-row">
+        <span class="setting-label">Arcade Mini-Games</span>
+        <span class="setting-hint">Key K</span>
+      </div>
+      <div class="segmented" role="group" aria-label="Arcade Mode">
+        <button type="button" class="seg-btn arcade-mode-btn" data-arcade-mode="off" aria-pressed="true">Off</button>
+        <button type="button" class="seg-btn arcade-mode-btn" data-arcade-mode="targets" aria-pressed="false">Target Practice &amp; Kunai</button>
+        <button type="button" class="seg-btn arcade-mode-btn" data-arcade-mode="seals" aria-pressed="false">Hand-Seal Challenge</button>
+      </div>
+      <div class="arcade-best-row" id="arcade-best-readout">
+        Targets Best: <strong>0</strong> &bull; Seals Best: <strong>0</strong>
+      </div>
+    </div>
+
+    <!-- Mic & Voice Controls -->
+    <div class="setting-section drawer-card">
+      <div class="setting-label-row">
+        <span class="setting-label">Mic &amp; Voice Controls</span>
+        <span class="setting-hint">Key V</span>
+      </div>
+      <div class="toggle-group">
+        <label class="toggle-row" for="mic-boost-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Mic Shout Power-Up</span>
+            <span class="toggle-row-desc">Shout to supercharge jutsu size &amp; glow (local only)</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="mic-boost-toggle" />
+        </label>
+      </div>
+      <div class="settings-mic-bar" id="settings-mic-bar">
+        <span class="settings-mic-label">Mic Level</span>
+        <div class="settings-mic-track">
+          <div class="settings-mic-fill" id="settings-mic-fill"></div>
+        </div>
+        <span class="setting-value" id="settings-mic-val">0%</span>
+      </div>
+      <div class="toggle-group sub-setting">
+        <label class="toggle-row" for="voice-commands-toggle">
+          <span class="toggle-row-text">
+            <span class="toggle-row-title">Voice Commands</span>
+            <span class="toggle-row-desc">&ldquo;Sharingan&rdquo;, &ldquo;Tsukuyomi&rdquo;, &ldquo;Susanoo&rdquo;, &ldquo;Arcade&rdquo;, &ldquo;Sakura&rdquo;&hellip;</span>
+          </span>
+          <input type="checkbox" class="studio-switch" id="voice-commands-toggle" />
+        </label>
+      </div>
+      <div class="voice-status-note" id="voice-status-text">Voice commands off</div>
+    </div>
+
+    <!-- Custom Element Builder -->
+    <div class="setting-section drawer-card">
+      <div class="setting-label-row">
+        <span class="setting-label">Custom Element Builder</span>
+        <span class="setting-hint">Live VFX Tweak</span>
+      </div>
+
+      <div class="preset-chips" role="group" aria-label="Builder Presets">
+        <button type="button" class="preset-chip builder-preset-btn" data-builder-preset="default" aria-pressed="true">Default</button>
+        <button type="button" class="preset-chip builder-preset-btn" data-builder-preset="sakura" aria-pressed="false">Sakura Petals</button>
+        <button type="button" class="preset-chip builder-preset-btn" data-builder-preset="galaxy" aria-pressed="false">Galaxy Rasengan</button>
+        <button type="button" class="preset-chip builder-preset-btn" data-builder-preset="emerald" aria-pressed="false">Emerald Plasma</button>
+        <button type="button" class="preset-chip builder-preset-btn" data-builder-preset="solar" aria-pressed="false">Solar Flare</button>
+      </div>
+
+      <!-- User-saved custom preset pills -->
+      <div class="saved-presets-list" id="saved-presets-list" aria-label="Saved Custom Presets"></div>
+
+      <div class="builder-sliders">
+        <div class="builder-slider-row">
+          <div class="setting-label-row compact">
+            <label class="setting-label" for="builder-hue-slider">Hue Shift</label>
+            <span class="setting-value" id="builder-hue-val">0&deg;</span>
+          </div>
+          <input type="range" id="builder-hue-slider" class="studio-slider" min="-180" max="180" step="5" value="0" />
+        </div>
+
+        <div class="builder-slider-row">
+          <div class="setting-label-row compact">
+            <label class="setting-label" for="builder-glow-slider">Glow</label>
+            <span class="setting-value" id="builder-glow-val">1.00&times;</span>
+          </div>
+          <input type="range" id="builder-glow-slider" class="studio-slider" min="0.5" max="1.8" step="0.05" value="1.0" />
+        </div>
+
+        <div class="builder-slider-row">
+          <div class="setting-label-row compact">
+            <label class="setting-label" for="builder-density-slider">Particles</label>
+            <span class="setting-value" id="builder-density-val">1.00&times;</span>
+          </div>
+          <input type="range" id="builder-density-slider" class="studio-slider" min="0.4" max="1.6" step="0.05" value="1.0" />
+        </div>
+
+        <div class="builder-slider-row">
+          <div class="setting-label-row compact">
+            <label class="setting-label" for="builder-swirl-slider">Swirl Speed</label>
+            <span class="setting-value" id="builder-swirl-val">1.00&times;</span>
+          </div>
+          <input type="range" id="builder-swirl-slider" class="studio-slider" min="0.5" max="2.0" step="0.05" value="1.0" />
+        </div>
+
+        <div class="builder-slider-row">
+          <div class="setting-label-row compact">
+            <label class="setting-label" for="builder-gravity-slider">Gravity</label>
+            <span class="setting-value" id="builder-gravity-val">1.00&times;</span>
+          </div>
+          <input type="range" id="builder-gravity-slider" class="studio-slider" min="0.2" max="2.0" step="0.05" value="1.0" />
+        </div>
+      </div>
+
+      <div class="builder-actions">
+        <button type="button" class="btn btn-compact btn-secondary" id="builder-save-btn">Save Preset</button>
+        <button type="button" class="btn btn-compact" id="builder-share-btn">Copy Share Link</button>
+        <button type="button" class="btn btn-compact" id="builder-reset-btn">Reset Builder</button>
+      </div>
     </div>
 
     <!-- Dojutsu Eye Style -->
@@ -231,7 +482,7 @@
       </div>
     </div>
 
-    <!-- Sliders -->
+    <!-- Tracking Sliders -->
     <div class="setting-section" id="reveal-duration-section">
       <div class="setting-label-row">
         <label class="setting-label" for="reveal-timer-slider">Reveal Hold</label>
@@ -294,23 +545,32 @@
       <strong>Gesture Legend</strong><br />
       1 Finger = <strong>Fireball</strong> &bull; 2 Fingers = <strong>Water</strong> &bull; 3 Fingers = <strong>Chidori Lightning</strong> &bull;
       4 Fingers = <strong>Wind Vortex</strong> &bull; Cup Hand = <strong>Rasengan</strong> &bull; Closed Fist = <strong>Chakra Punch</strong> &bull;
-      Hand at Eye = <strong>Dojutsu</strong> &bull; Open Mouth = <strong>Fire Breath</strong> &bull;
+      Pinch Thumb+Index = <strong>Chakra Calligraphy</strong> &bull; Open-Palm Flick = <strong>Ignite Runes</strong> &bull;
+      Hand at Eye = <strong>Dojutsu</strong> (3s Mangekyō = <strong>Tsukuyomi</strong>) &bull; Open Mouth = <strong>Fire Breath</strong> &bull;
       Cross 2 Fingers = <strong>Shadow Clone</strong> &bull; Flick = <strong>Launch Projectile</strong><br />
-      <strong>Fusions:</strong> Fire+Water (Steam) &bull; Fire+Wind (Inferno) &bull; Water+Lightning (Storm) &bull; Water+Wind (Frost) &bull; Fire+Lightning (Plasma) &bull; 2-Hand Cup (Odama)
+      <strong>Fusions:</strong> Fire+Water (Steam) &bull; Fire+Wind (Inferno) &bull; Water+Lightning (Storm) &bull; Water+Wind (Frost) &bull; Fire+Lightning (Plasma) &bull; 2-Hand Cup (Odama)<br />
+      <strong>Arcade:</strong> Projectiles/Elements hit Targets &bull; Wind deflects Kunai &bull; Fist Punch shatters Boulders
     </div>
 
     <div class="shortcuts-box">
       <div class="shortcuts-title">Keyboard Shortcuts</div>
       <div class="shortcuts-grid">
         <span><kbd>Space</kbd> Camera</span>
+        <span><kbd>F</kbd> Flip Cam</span>
         <span><kbd>M</kbd> Mirror</span>
         <span><kbd>S</kbd> Sound</span>
         <span><kbd>D</kbd> Debug</span>
         <span><kbd>P</kbd> Snapshot</span>
         <span><kbd>T</kbd> 3s Timer</span>
+        <span><kbd>G</kbd> Manga Strip</span>
         <span><kbd>R</kbd> Record</span>
         <span><kbd>B</kbd> Background</span>
         <span><kbd>C</kbd> Theme</span>
+        <span><kbd>U</kbd> Tsukuyomi</span>
+        <span><kbd>A</kbd> Cycle Aura</span>
+        <span><kbd>V</kbd> Mic Boost</span>
+        <span><kbd>X</kbd> Ignite Runes</span>
+        <span><kbd>K</kbd> Arcade</span>
         <span><kbd>1</kbd>&ndash;<kbd>6</kbd> Eyes</span>
         <span><kbd>Esc</kbd> Close</span>
       </div>
@@ -321,10 +581,10 @@
   <section class="overlay-backdrop" id="overlay-backdrop" aria-label="Setup and camera status">
     <div class="studio-card">
       <div class="start-panel" id="start-panel">
-        <span class="studio-kicker">Dual-Hand &amp; Eye Tracking Anime VFX Studio</span>
+        <span class="studio-kicker">v3 Cinematics, Arcade &amp; Dual-Hand Anime VFX Studio</span>
         <h1>Elemental Ninja Studio</h1>
         <p class="studio-subtitle">
-          Wield <strong>6 hand elements</strong>, <strong>Dojutsu eyes</strong>, <strong>Fire Breath</strong>, <strong>Swipe Projectiles</strong>, and <strong>Elemental Fusions</strong> in real time.
+          Wield <strong>6 hand elements</strong>, <strong>Tsukuyomi World</strong>, <strong>Susanoo &amp; Tailed-Beast Auras</strong>, <strong>Pinch Calligraphy</strong>, <strong>Arcade Mini-Games</strong>, and <strong>3-Panel Manga Strips</strong> in real time.
         </p>
 
         <div class="gesture-grid">
@@ -340,7 +600,7 @@
               <span class="gesture-dot water" aria-hidden="true"></span>
               <span class="gesture-title">2 Fingers &rarr; Water</span>
             </div>
-            <p class="gesture-desc">Rippling liquid bridge; cross hands for Shadow Clone.</p>
+            <p class="gesture-desc">Liquid bridge; cross hands for Shadow Clone.</p>
           </div>
           <div class="gesture-item">
             <div class="gesture-header">
@@ -354,42 +614,42 @@
               <span class="gesture-dot wind" aria-hidden="true"></span>
               <span class="gesture-title">4 Fingers &rarr; Wind</span>
             </div>
-            <p class="gesture-desc">Swirling gale vortex &amp; swipe wind-slashes.</p>
+            <p class="gesture-desc">Swirling gale vortex &amp; deflect incoming kunai.</p>
           </div>
           <div class="gesture-item">
             <div class="gesture-header">
               <span class="gesture-dot rasengan" aria-hidden="true"></span>
               <span class="gesture-title">Cupped &rarr; Rasengan</span>
             </div>
-            <p class="gesture-desc">3D chakra orb; 2 hands for Odama or flick to launch.</p>
+            <p class="gesture-desc">3D chakra orb; 2 hands for Odama or launch.</p>
           </div>
           <div class="gesture-item">
             <div class="gesture-header">
               <span class="gesture-dot fist" aria-hidden="true"></span>
               <span class="gesture-title">Fist &rarr; Shockwave</span>
             </div>
-            <p class="gesture-desc">Chakra knuckles; punch forward for shockwave rings.</p>
+            <p class="gesture-desc">Punch forward for Sakuga impact &amp; boulder shatter.</p>
           </div>
           <div class="gesture-item">
             <div class="gesture-header">
               <span class="gesture-dot eye" aria-hidden="true"></span>
-              <span class="gesture-title">Eye Mode &amp; Amaterasu</span>
+              <span class="gesture-title">Eye &amp; Tsukuyomi</span>
             </div>
-            <p class="gesture-desc">7 Dojutsu styles + hard-blink black flames.</p>
+            <p class="gesture-desc">7 Dojutsu styles, Amaterasu blink &amp; Blood Moon world.</p>
           </div>
           <div class="gesture-item">
             <div class="gesture-header">
-              <span class="gesture-dot breath" aria-hidden="true"></span>
-              <span class="gesture-title">Open Mouth &rarr; Fire Breath</span>
+              <span class="gesture-dot calligraphy" aria-hidden="true"></span>
+              <span class="gesture-title">Pinch &rarr; Calligraphy</span>
             </div>
-            <p class="gesture-desc">Roaring Katon flame cone from mouth tracking.</p>
+            <p class="gesture-desc">Draw glowing air runes; flick palm to ignite.</p>
           </div>
           <div class="gesture-item">
             <div class="gesture-header">
               <span class="gesture-dot combo" aria-hidden="true"></span>
-              <span class="gesture-title">2-Hand Combos</span>
+              <span class="gesture-title">Arcade &amp; Manga Booth</span>
             </div>
-            <p class="gesture-desc">Steam, Inferno, Storm, Frost, Plasma &amp; Clones.</p>
+            <p class="gesture-desc">Target/Seal games, Susanoo aura &amp; 3-panel comics.</p>
           </div>
         </div>
 
@@ -401,16 +661,10 @@
             </svg>
             Start Camera
           </button>
-          <button type="button" class="btn btn-secondary card-cta" id="hero-demo-btn">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="5 3 19 12 5 21 5 3" />
-            </svg>
-            Try Interactive Demo
-          </button>
         </div>
 
         <p class="privacy-note">
-          100% on-device MediaPipe WebAssembly (2 Hands + Face/Iris/Mouth). Video never leaves your browser.
+          100% on-device MediaPipe WebAssembly (2 Hands + Face/Iris/Mouth). Video &amp; mic audio never leave your browser.
         </p>
       </div>
 
@@ -427,31 +681,13 @@
         <div class="error-tips" id="error-tips"></div>
         <div class="error-actions">
           <button type="button" class="btn btn-primary" id="error-retry-btn">Try Again</button>
-          <button type="button" class="btn btn-secondary" id="error-demo-btn">Try Demo</button>
           <button type="button" class="btn" id="error-dismiss-btn">Back</button>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- Demo scene selector chip bar (shown only while Demo Mode is active) -->
-  <div class="demo-bar-wrap" id="demo-bar-wrap" aria-label="Interactive demo scenes" aria-hidden="true">
-    <div class="demo-bar" role="group" aria-label="Choose demo scene">
-      <span class="demo-bar-tag">DEMO</span>
-      <button type="button" class="demo-chip" data-demo-scene="showcase" aria-pressed="true">Showcase</button>
-      <button type="button" class="demo-chip" data-demo-scene="combos" aria-pressed="false">Steam</button>
-      <button type="button" class="demo-chip" data-demo-scene="fusions" aria-pressed="false">Fusions</button>
-      <button type="button" class="demo-chip" data-demo-scene="lightning" aria-pressed="false">Lightning+Wind</button>
-      <button type="button" class="demo-chip" data-demo-scene="fist" aria-pressed="false">Shockwave Fist</button>
-      <button type="button" class="demo-chip" data-demo-scene="rasengan" aria-pressed="false">Launch Rasengan</button>
-      <button type="button" class="demo-chip" data-demo-scene="odama" aria-pressed="false">Odama</button>
-      <button type="button" class="demo-chip" data-demo-scene="clones" aria-pressed="false">Shadow Clone</button>
-      <button type="button" class="demo-chip" data-demo-scene="eyecover" aria-pressed="false">Eye+Amaterasu</button>
-      <button type="button" class="demo-chip" data-demo-scene="breath" aria-pressed="false">Fire Breath</button>
-    </div>
-  </div>
-
-  <!-- Bottom compact floating toolbar (single row on desktop) -->
+  <!-- Bottom compact floating toolbar (single row on desktop, touch-scrollable on mobile) -->
   <nav class="toolbar-wrap" aria-label="Camera and effect controls">
     <div class="toolbar">
       <button type="button" class="btn btn-primary" id="camera-toggle-btn" title="Start or stop webcam (Space)">
@@ -462,11 +698,15 @@
         <span id="camera-btn-label">Start Camera</span>
       </button>
 
-      <button type="button" class="btn btn-toggle" id="demo-toggle-btn" aria-pressed="false" title="Preview all elemental, fusion &amp; eye VFX without a webcam">
+      <button type="button" class="btn btn-toggle" id="flip-camera-btn" aria-pressed="false" title="Switch Front / Rear Camera (F)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polygon points="5 3 19 12 5 21 5 3" />
+          <path d="M20 7h-3l-2-2H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z" />
+          <path d="M9.5 13a2.5 2.5 0 0 1 4.4-1.6" />
+          <polyline points="14.5 9.5 14.5 12 12 12" />
+          <path d="M14.5 14a2.5 2.5 0 0 1-4.4 1.6" />
+          <polyline points="9.5 17.5 9.5 15 12 15" />
         </svg>
-        <span id="demo-btn-label">Try Demo</span>
+        Flip Camera
       </button>
 
       <span class="toolbar-sep" aria-hidden="true"></span>
@@ -489,7 +729,7 @@
         Sound
       </button>
 
-      <button type="button" class="btn btn-toggle" id="debug-toggle-btn" aria-pressed="false" title="Show both hands' 21 landmarks, palm normal, cupped score, mouth &amp; eye targets (D)">
+      <button type="button" class="btn btn-toggle" id="debug-toggle-btn" aria-pressed="false" title="Show both hands' 21 landmarks, pinch marker, torso aura guide, mouth &amp; eye targets (D)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="5" r="2" />
           <circle cx="6" cy="12" r="2" />
@@ -497,7 +737,7 @@
           <circle cx="12" cy="19" r="2" />
           <path d="M12 7v10M7.5 11l3-4.5M16.5 11l-3-4.5" />
         </svg>
-        Hand/Eye Debug
+        Debug
       </button>
 
       <span class="toolbar-sep" aria-hidden="true"></span>
@@ -521,7 +761,6 @@
         var errorTitle = document.getElementById("error-title");
         var errorMessage = document.getElementById("error-message");
         var errorTips = document.getElementById("error-tips");
-        var errorDemoBtn = document.getElementById("error-demo-btn");
         var camStatus = document.getElementById("camera-status");
         if (startPanel && errorPanel) {
           startPanel.classList.add("is-hidden");
@@ -534,9 +773,6 @@
             "Start a quick local web server in this folder:<br />" +
             "&bull; Python: <code>python3 -m http.server 8000</code> then open <code>http://localhost:8000</code><br />" +
             "&bull; VS Code: Right-click <code>index.html</code> &rarr; <strong>Open with Live Server</strong>";
-          if (errorDemoBtn) {
-            errorDemoBtn.style.display = "none";
-          }
           if (camStatus) {
             camStatus.textContent = "Needs localhost";
             camStatus.classList.add("is-error");

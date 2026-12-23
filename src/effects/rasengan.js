@@ -17,6 +17,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, lerp, randRange, SPRITES, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 const MAX_SCATTER_STREAKS = 48;
@@ -33,7 +34,7 @@ const CLASSIC_RASENGAN = {
 const themedSpriteCache = new Map();
 
 function resolveRasenganTheme(theme) {
-  if (!theme || theme.id === "classic" || !theme.rasengan) {
+  if (!theme || (theme.id === "classic" && !theme._hueShifted) || !theme.rasengan) {
     return { pal: CLASSIC_RASENGAN, sprites: SPRITES };
   }
   const r = theme.rasengan;
@@ -46,7 +47,7 @@ function resolveRasenganTheme(theme) {
   const key = `${pal.core}|${pal.primary}|${pal.secondary}|${pal.glow}`;
   let sprites = themedSpriteCache.get(key);
   if (!sprites) {
-    if (themedSpriteCache.size > 10) themedSpriteCache.clear();
+    if (themedSpriteCache.size > 24) themedSpriteCache.clear();
     sprites = {
       rasenganAura: createRadialSprite(128, [
         [0.0, `rgba(${pal.core}, 0.94)`],
@@ -77,6 +78,8 @@ export function createRasenganInstance() {
   let lastScale = 1;
   let chargeTime = 0;
   let odamaLevel = 0; // 0 = standard Rasengan, 1 = Giant Odama Rasengan
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   function ensureArcs(count) {
     const cap = Math.max(0, count);
@@ -135,7 +138,7 @@ export function createRasenganInstance() {
 
   function spawnWindScatter(count, scale, maxStreaks = MAX_SCATTER_STREAKS) {
     if (!anchor.valid || maxStreaks <= 0) return;
-    const cap = Math.min(MAX_SCATTER_STREAKS, maxStreaks);
+    const cap = Math.min(MAX_SCATTER_STREAKS * 2, maxStreaks);
     for (let i = 0; i < count; i++) {
       while (scatterStreaks.length >= cap) scatterStreaks.shift();
       const a = randRange(0, Math.PI * 2);
@@ -185,7 +188,7 @@ export function createRasenganInstance() {
       }
     }
 
-    const alpha = (isFront ? 0.88 : 0.42) * intensity;
+    const alpha = clamp((isFront ? 0.88 : 0.42) * intensity, 0, 1);
     ctx.strokeStyle = isFront
       ? arc.hueShift > 0.45
         ? `rgba(${pal.core}, ${alpha})`
@@ -217,6 +220,8 @@ export function createRasenganInstance() {
       smoothVel.y = 0;
       chargeTime = 0;
       odamaLevel = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
     hasLiveVisuals(intensity) {
@@ -242,13 +247,24 @@ export function createRasenganInstance() {
       spawnWindScatter(18, lastScale * (1 + odamaLevel * 0.4), q.rasenganSparks);
     },
 
-    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium, comboState) {
+    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium, comboState = null, theme = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
+      const mods = resolveEffectModifiers(
+        comboState,
+        theme || (comboState && comboState.theme),
+        lastVoiceBoost,
+        lastBuilder
+      );
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
 
-      ensureArcs(q.rasenganArcs);
-      ensureSparks(q.rasenganSparks);
-      const scatterCap = Math.min(MAX_SCATTER_STREAKS, Math.max(16, q.rasenganSparks));
+      const targetArcs = scaleParticleCap(q.rasenganArcs, mods.densityMult, 3, 20);
+      const targetSparks = scaleParticleCap(q.rasenganSparks, mods.densityMult, 8, 92);
+      const scatterCap = scaleParticleCap(Math.max(16, q.rasenganSparks), mods.densityMult, 12, 96);
+
+      ensureArcs(targetArcs);
+      ensureSparks(targetSparks);
       if (scatterStreaks.length > scatterCap) {
         scatterStreaks.splice(0, scatterStreaks.length - scatterCap);
       }
@@ -282,18 +298,20 @@ export function createRasenganInstance() {
       }
 
       const speed = Math.hypot(smoothVel.x, smoothVel.y);
-      const spinBoost = 1 + odamaLevel * 0.85 + clamp(speed / (520 * lastScale), 0, 0.9);
+      const spinBoost =
+        (1 + odamaLevel * 0.85 + clamp(speed / (520 * lastScale), 0, 0.9)) * mods.swirlMult;
 
       for (let i = 0; i < sparks.length; i++) {
         sparks[i].angle += sparks[i].speed * spinBoost * dt;
       }
 
-      if (isActive && intensity > 0.35 && (speed > 280 * lastScale || odamaLevel > 0.45)) {
-        if (Math.random() < 0.35 + odamaLevel * 0.45) {
-          spawnWindScatter(1, lastScale * (1 + odamaLevel * 0.5), scatterCap);
+      if (isActive && intensity > 0.35 && (speed > 280 * lastScale || odamaLevel > 0.45 || mods.voiceBoost > 0.25)) {
+        if (Math.random() < (0.35 + odamaLevel * 0.45 + mods.voiceBoost * 0.3) * mods.densityMult) {
+          spawnWindScatter(1, lastScale * mods.scaleBoost * (1 + odamaLevel * 0.5), scatterCap);
         }
       }
 
+      const gravityBias = (mods.gravityMult - 1) * 110 * lastScale;
       for (let i = scatterStreaks.length - 1; i >= 0; i--) {
         const st = scatterStreaks[i];
         st.age += dt;
@@ -301,6 +319,7 @@ export function createRasenganInstance() {
           scatterStreaks.splice(i, 1);
           continue;
         }
+        st.vy += gravityBias * dt;
         st.x += st.vx * dt;
         st.y += st.vy * dt;
         st.vx *= Math.exp(-3.2 * dt);
@@ -308,12 +327,16 @@ export function createRasenganInstance() {
       }
     },
 
-    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null) {
+    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null, meta = null) {
       if (!anchor.valid && scatterStreaks.length === 0) return;
 
       const q = quality || QUALITY_PRESETS.medium;
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
       const { pal, sprites } = resolveRasenganTheme(theme);
-      const scale = lastScale;
+      const scale = lastScale * mods.scaleBoost;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
       const ax = anchor.x;
       const ay = anchor.y;
 
@@ -321,9 +344,9 @@ export function createRasenganInstance() {
       const sizeMult =
         (0.35 + 0.65 * chargeEase) * (0.45 + 0.55 * intensity) * (1 + odamaLevel * ODAMA_SCALE_BOOST);
       const pulse =
-        1 + 0.055 * Math.sin(time * (13 + odamaLevel * 6)) + 0.03 * Math.cos(time * 21);
+        1 + 0.055 * Math.sin(time * (13 + odamaLevel * 6) * swirlMult) + 0.03 * Math.cos(time * 21 * swirlMult);
       const baseR = BASE_RADIUS_PX * scale * sizeMult * pulse;
-      const spinMult = 1 + odamaLevel * 0.85;
+      const spinMult = (1 + odamaLevel * 0.85) * swirlMult;
 
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
@@ -331,8 +354,8 @@ export function createRasenganInstance() {
       if (intensity > 0.01 && anchor.valid) {
         // 1. Ambient chakra aura
         if (sprites.rasenganAura) {
-          const auraR = baseR * (2.35 + odamaLevel * 0.42);
-          ctx.globalAlpha = clamp(intensity * (0.72 + odamaLevel * 0.25), 0, 1);
+          const auraR = baseR * (2.35 + odamaLevel * 0.42) * clamp(0.68 + 0.32 * glowMult, 0.55, 1.8);
+          ctx.globalAlpha = clamp(intensity * (0.72 + odamaLevel * 0.25) * glowMult, 0, 1);
           ctx.drawImage(sprites.rasenganAura, ax - auraR, ay - auraR, auraR * 2, auraR * 2);
         }
 
@@ -356,7 +379,7 @@ export function createRasenganInstance() {
         sphereGrad.addColorStop(0.92, `rgba(${pal.secondary}, 0.28)`);
         sphereGrad.addColorStop(1.0, `rgba(${pal.secondary}, 0)`);
 
-        ctx.globalAlpha = clamp(intensity * 0.92, 0, 1);
+        ctx.globalAlpha = clamp(intensity * 0.92 * clamp(glowMult * 0.5 + 0.5, 0.6, 1.25), 0, 1);
         ctx.fillStyle = sphereGrad;
         ctx.beginPath();
         ctx.arc(ax, ay, baseR, 0, Math.PI * 2);
@@ -365,7 +388,7 @@ export function createRasenganInstance() {
         // Spiral inward chakra swirl lines rotating inside the sphere
         ctx.save();
         ctx.translate(ax, ay);
-        ctx.rotate(time * (6.2 + odamaLevel * 4.5));
+        ctx.rotate(time * (6.2 + odamaLevel * 4.5) * swirlMult);
         ctx.lineCap = "round";
         const swirls = Math.max(1, q.rasenganSwirls);
         for (let s = 0; s < swirls; s++) {
@@ -380,7 +403,7 @@ export function createRasenganInstance() {
             if (k === 0) ctx.moveTo(px, py);
             else ctx.lineTo(px, py);
           }
-          ctx.strokeStyle = `rgba(${pal.primary}, ${0.46 * intensity})`;
+          ctx.strokeStyle = `rgba(${pal.primary}, ${clamp(0.46 * intensity * glowMult, 0, 1)})`;
           ctx.lineWidth = (1.8 + odamaLevel * 0.9) * scale;
           ctx.stroke();
         }
@@ -388,8 +411,8 @@ export function createRasenganInstance() {
 
         // 4. Intense incandescent pulsing core
         if (sprites.rasenganCore) {
-          const coreR = baseR * (0.64 + odamaLevel * 0.14);
-          ctx.globalAlpha = clamp(intensity * (0.98 + odamaLevel * 0.2), 0, 1);
+          const coreR = baseR * (0.64 + odamaLevel * 0.14) * clamp(0.75 + 0.25 * glowMult, 0.65, 1.45);
+          ctx.globalAlpha = clamp(intensity * (0.98 + odamaLevel * 0.2) * clamp(glowMult * 0.6 + 0.4, 0.6, 1.25), 0, 1);
           ctx.drawImage(sprites.rasenganCore, ax - coreR, ay - coreR, coreR * 2, coreR * 2);
         }
 
@@ -399,7 +422,7 @@ export function createRasenganInstance() {
         }
 
         // Crisp glowing outer energy rim
-        ctx.strokeStyle = `rgba(${pal.primary}, ${0.52 * intensity})`;
+        ctx.strokeStyle = `rgba(${pal.primary}, ${clamp(0.52 * intensity * glowMult, 0, 1)})`;
         ctx.lineWidth = (1.6 + odamaLevel * 1.1) * scale;
         ctx.beginPath();
         ctx.arc(ax, ay, baseR * 0.97, 0, Math.PI * 2);
@@ -419,7 +442,7 @@ export function createRasenganInstance() {
           const ty = Math.cos(sp.angle) * (0.72 + Math.cos(sp.tilt) * 0.28);
           const segLen = sp.length * scale * (0.75 + odamaLevel * 0.65);
 
-          ctx.strokeStyle = `rgba(${pal.core}, ${sp.alpha * intensity * 0.85})`;
+          ctx.strokeStyle = `rgba(${pal.core}, ${clamp(sp.alpha * intensity * 0.85 * glowMult, 0, 1)})`;
           ctx.lineWidth = Math.max(1.1, 1.5 * scale);
           ctx.beginPath();
           ctx.moveTo(x1, y1);
@@ -437,7 +460,7 @@ export function createRasenganInstance() {
         const spd = Math.hypot(st.vx, st.vy) || 1;
         const dx = (st.vx / spd) * st.len;
         const dy = (st.vy / spd) * st.len;
-        ctx.strokeStyle = `rgba(${pal.primary}, ${alpha * 0.88})`;
+        ctx.strokeStyle = `rgba(${pal.primary}, ${clamp(alpha * 0.88 * glowMult, 0, 1)})`;
         ctx.lineWidth = Math.max(1.2, 2.0 * scale * (1 - t * 0.4));
         ctx.beginPath();
         ctx.moveTo(st.x, st.y);

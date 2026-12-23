@@ -1,7 +1,7 @@
 {
   "name": "elemental-ninja-studio",
-  "version": "2.0.0",
-  "description": "Real-time dual-hand and face/eye/mouth webcam tracking with Fireball, Water, Chidori Lightning, Wind Vortex, Rasengan, Chakra Fist, Elemental Fusions, Fire Breath, 7 Dojutsu Eye Styles, Chakra Color Themes, Green Screen, and .webm Video Recording.",
+  "version": "3.0.0",
+  "description": "Real-time dual-hand and face/eye/mouth webcam tracking with 6 hand elements, Elemental Fusions, 7 Dojutsu Eye Styles, Tsukuyomi World, Sakuga Impact Frames, Susanoo & Tailed-Beast Auras, Body Flicker Afterimage, Pinch Chakra Calligraphy, Arcade Mini-Games, Mic Shout Boost, Voice Commands, 3-Panel Manga Photo Booth, Custom Element Builder, and .webm Video Recording.",
   "private": true,
   "type": "module",
   "scripts": {

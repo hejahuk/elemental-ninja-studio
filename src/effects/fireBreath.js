@@ -9,6 +9,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, lerp, randRange, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 
@@ -68,7 +69,7 @@ function getSprites(pal) {
   const key = `${pal.core.join(",")}|${pal.primary.join(",")}|${pal.outer.join(",")}`;
   let entry = spriteCache.get(key);
   if (!entry) {
-    if (spriteCache.size > 10) spriteCache.clear();
+    if (spriteCache.size > 24) spriteCache.clear();
     entry = {
       heatGlow: createRadialSprite(128, [
         [0.0, rgba(pal.primary, 0.56)],
@@ -115,6 +116,8 @@ export function createFireBreathModule() {
   let mouthScale = 1;
   let headRoll = 0;
   let jawFactor = 0;
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   function spawnConeFlame(origin, scale, roll, jaw, maxFlames) {
     if (maxFlames <= 0) return;
@@ -181,13 +184,19 @@ export function createFireBreathModule() {
       sparkAcc = 0;
       mouthCenter.valid = false;
       jawFactor = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
-    update(rawDt, time, faceState, quality = QUALITY_PRESETS.medium, enabled = true) {
+    update(rawDt, time, faceState, quality = QUALITY_PRESETS.medium, enabled = true, meta = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
-      const maxFlames = q.fireBreathMaxFlames ?? q.fireMaxFlames ?? 84;
-      const maxSparks = q.fireBreathMaxSparks ?? q.fireMaxSparks ?? 52;
+      const mods = resolveEffectModifiers(meta, meta && meta.theme, lastVoiceBoost, lastBuilder);
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
+
+      const maxFlames = scaleParticleCap(q.fireBreathMaxFlames ?? q.fireMaxFlames ?? 84, mods.densityMult, 14, 240);
+      const maxSparks = scaleParticleCap(q.fireBreathMaxSparks ?? q.fireMaxSparks ?? 52, mods.densityMult, 10, 160);
 
       if (flames.length > maxFlames) flames.splice(0, flames.length - maxFlames);
       if (sparks.length > maxSparks) sparks.splice(0, sparks.length - maxSparks);
@@ -211,14 +220,16 @@ export function createFireBreathModule() {
         jawFactor = clamp(mouth.jawOpen || 0.5, 0, 1);
       }
 
-      const target = breathOn ? clamp(0.55 + jawFactor * 0.65, 0.6, 1.0) : 0;
+      const target = breathOn ? clamp(0.55 + jawFactor * 0.65 + mods.voiceBoost * 0.25, 0.6, 1.0) : 0;
       const speed = breathOn ? 9.5 : 4.2;
       intensity = lerp(intensity, target, 1 - Math.exp(-speed * dt));
       if (intensity < 0.005 && !breathOn) intensity = 0;
 
+      const scale = mouthScale * mods.scaleBoost;
+
       if (breathOn && mouthCenter.valid && intensity > 0.06) {
-        const fRate = (q.fireFlameRate || 88) * (1.15 + jawFactor * 0.6) * intensity;
-        const sRate = (q.fireSparkRate || 40) * (1.0 + jawFactor * 0.5) * intensity;
+        const fRate = (q.fireFlameRate || 88) * (1.15 + jawFactor * 0.6) * intensity * mods.densityMult;
+        const sRate = (q.fireSparkRate || 40) * (1.0 + jawFactor * 0.5) * intensity * mods.densityMult;
 
         flameAcc += fRate * dt;
         sparkAcc += sRate * dt;
@@ -226,16 +237,17 @@ export function createFireBreathModule() {
         let fCount = Math.min(Math.floor(flameAcc), maxFlames);
         flameAcc = Math.max(0, flameAcc - Math.floor(flameAcc));
         while (fCount-- > 0) {
-          spawnConeFlame(mouthCenter, mouthScale, headRoll, jawFactor, maxFlames);
+          spawnConeFlame(mouthCenter, scale, headRoll, jawFactor, maxFlames);
         }
 
         let sCount = Math.min(Math.floor(sparkAcc), maxSparks);
         sparkAcc = Math.max(0, sparkAcc - Math.floor(sparkAcc));
         while (sCount-- > 0) {
-          spawnConeSpark(mouthCenter, mouthScale, headRoll, maxSparks);
+          spawnConeSpark(mouthCenter, scale, headRoll, maxSparks);
         }
       }
 
+      const gravDelta = (mods.gravityMult - 1) * 140 * scale;
       for (let i = flames.length - 1; i >= 0; i--) {
         const f = flames[i];
         f.age += dt;
@@ -244,9 +256,10 @@ export function createFireBreathModule() {
           continue;
         }
         f.size += f.grow * dt;
+        f.vy += gravDelta * dt;
         f.vx *= Math.exp(-1.5 * dt);
         f.vy *= Math.exp(-1.4 * dt);
-        const swirl = Math.sin(time * 12 + f.seed) * f.swirlAmp;
+        const swirl = Math.sin(time * 12 * mods.swirlMult + f.seed) * f.swirlAmp;
         f.x += (f.vx + swirl) * dt;
         f.y += f.vy * dt;
       }
@@ -260,20 +273,25 @@ export function createFireBreathModule() {
         }
         s.px = s.x;
         s.py = s.y;
+        s.vy += gravDelta * 0.7 * dt;
         s.vx *= Math.exp(-1.8 * dt);
         s.vy *= Math.exp(-1.6 * dt);
-        const curl = Math.cos(time * 14 + s.seed) * 58 * mouthScale;
+        const curl = Math.cos(time * 14 * mods.swirlMult + s.seed) * 58 * scale;
         s.x += (s.vx + curl) * dt;
         s.y += s.vy * dt;
       }
     },
 
-    draw(ctx, time, theme = null) {
+    draw(ctx, time, theme = null, meta = null) {
       if (intensity <= 0.008 && flames.length === 0 && sparks.length === 0) return;
 
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
       const pal = resolvePalette(theme);
       const sprites = getSprites(pal);
-      const scale = mouthScale;
+      const scale = mouthScale * mods.scaleBoost;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
       const mx = mouthCenter.x;
       const my = mouthCenter.y;
 
@@ -282,9 +300,9 @@ export function createFireBreathModule() {
 
       // 1. Billowing ambient heat glow around mouth & flame cone
       if (intensity > 0.01 && mouthCenter.valid && sprites.heatGlow) {
-        const pulse = 1 + 0.09 * Math.sin(time * 16) + 0.05 * Math.cos(time * 29);
-        const glowR = 148 * scale * pulse * (0.55 + 0.45 * intensity);
-        ctx.globalAlpha = clamp(intensity * 0.72, 0, 1);
+        const pulse = 1 + 0.09 * Math.sin(time * 16 * swirlMult) + 0.05 * Math.cos(time * 29 * swirlMult);
+        const glowR = 148 * scale * pulse * (0.55 + 0.45 * intensity) * clamp(0.68 + 0.32 * glowMult, 0.55, 1.8);
+        ctx.globalAlpha = clamp(intensity * 0.72 * glowMult, 0, 1);
         ctx.drawImage(sprites.heatGlow, mx - glowR, my - glowR * 0.55, glowR * 2, glowR * 2.35);
       }
 
@@ -297,13 +315,13 @@ export function createFireBreathModule() {
           t < 0.25 ? sprites.flameHot : t < 0.62 ? sprites.flameMid : sprites.flameDeep;
         if (!sprite) continue;
         const r = f.size;
-        ctx.globalAlpha = clamp(alpha * 0.82, 0, 1);
+        ctx.globalAlpha = clamp(alpha * 0.82 * clamp(glowMult * 0.7 + 0.3, 0.6, 1.35), 0, 1);
         ctx.drawImage(sprite, f.x - r, f.y - r, r * 2, r * 2);
       }
 
       // 3. Directional inner fire-jet tongues & incandescent white-hot mouth core
       if (intensity > 0.02 && mouthCenter.valid) {
-        const pulse = 1 + 0.1 * Math.sin(time * 19.5);
+        const pulse = 1 + 0.1 * Math.sin(time * 19.5 * swirlMult);
         const coneLen = 155 * scale * intensity * pulse;
         const coneW = 68 * scale * intensity;
 
@@ -312,7 +330,7 @@ export function createFireBreathModule() {
         ctx.rotate(clamp(headRoll * 0.45, -0.35, 0.35));
 
         for (let k = 0; k < 3; k++) {
-          const sway = Math.sin(time * (14 + k * 4.5) + k * 2.1) * 18 * scale;
+          const sway = Math.sin(time * (14 + k * 4.5) * swirlMult + k * 2.1) * 18 * scale;
           const len = coneLen * (0.78 + k * 0.16);
           const w = coneW * (0.58 + k * 0.22);
           const jetGrad = ctx.createLinearGradient(0, -10 * scale, sway, len);
@@ -321,7 +339,7 @@ export function createFireBreathModule() {
           jetGrad.addColorStop(0.72, rgba(pal.secondary, 0.32));
           jetGrad.addColorStop(1.0, rgba(pal.outer, 0));
 
-          ctx.globalAlpha = clamp(intensity * 0.76, 0, 1);
+          ctx.globalAlpha = clamp(intensity * 0.76 * clamp(glowMult * 0.6 + 0.4, 0.6, 1.35), 0, 1);
           ctx.fillStyle = jetGrad;
           ctx.beginPath();
           ctx.moveTo(-14 * scale, 0);
@@ -334,8 +352,8 @@ export function createFireBreathModule() {
 
         // White-hot mouth core
         if (sprites.core) {
-          const coreR = (30 + jawFactor * 14) * scale * intensity * pulse;
-          ctx.globalAlpha = clamp(intensity * 0.98, 0, 1);
+          const coreR = (30 + jawFactor * 14) * scale * intensity * pulse * clamp(0.75 + 0.25 * glowMult, 0.65, 1.5);
+          ctx.globalAlpha = clamp(intensity * 0.98 * clamp(glowMult * 0.6 + 0.4, 0.6, 1.25), 0, 1);
           ctx.drawImage(sprites.core, mx - coreR, my - coreR * 0.85, coreR * 2, coreR * 1.9);
         }
       }
@@ -349,7 +367,7 @@ export function createFireBreathModule() {
         const alpha = Math.pow(1 - t, 1.15) * twinkle;
         const r = s.size * (1 - t * 0.5);
 
-        ctx.globalAlpha = clamp(alpha * 0.85, 0, 1);
+        ctx.globalAlpha = clamp(alpha * 0.85 * clamp(glowMult * 0.6 + 0.4, 0.6, 1.3), 0, 1);
         ctx.strokeStyle = t < 0.4 ? rgba(pal.core, 1) : rgba(pal.primary, 1);
         ctx.lineWidth = Math.max(1.1, r * 0.48);
         ctx.beginPath();

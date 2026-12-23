@@ -53,6 +53,17 @@ export function createFaceState() {
     fireBreathActive: false,
   });
 
+  const makeTorso = () => ({
+    valid: false,
+    neck: { x: 0, y: 0 },
+    leftShoulder: { x: 0, y: 0 },
+    rightShoulder: { x: 0, y: 0 },
+    chestCenter: { x: 0, y: 0 },
+    width: 260,
+    height: 220,
+    roll: 0,
+  });
+
   return {
     hasFace: false,
     missedMs: 999,
@@ -70,6 +81,7 @@ export function createFaceState() {
       left: makeEye(),
     },
     mouth: makeMouth(),
+    torso: makeTorso(),
     reset() {
       this.hasFace = false;
       this.missedMs = 999;
@@ -80,15 +92,16 @@ export function createFaceState() {
       this.eyes.right = makeEye();
       this.eyes.left = makeEye();
       this.mouth = makeMouth();
+      this.torso = makeTorso();
     },
   };
 }
 
 /**
- * Updates face, eye, temple, hard-blink, and mouth geometry from raw 478-point
- * FaceLandmarker landmarks. Maintains a 1200 ms face-loss grace period while
- * Eye Mode is active (650 ms otherwise) and reconstructs occluded eyes using
- * rigid head anchors.
+ * Updates face, eye, temple, hard-blink, mouth, and upper-body torso geometry
+ * from raw 478-point FaceLandmarker landmarks. Maintains a 1200 ms face-loss
+ * grace period while Eye Mode is active (650 ms otherwise), smooth torso hold
+ * grace, and reconstructs occluded eyes using rigid head anchors.
  *
  * @param {object} faceState Persistent state created by `createFaceState()`
  * @param {number} dt Clamped delta time in seconds
@@ -130,6 +143,10 @@ export function updateFaceFromLandmarks(
         faceState.mouth.jawOpen = lerp(faceState.mouth.jawOpen || 0, 0, smoothFactor(10, dt));
         faceState.mouth.fireBreathActive = false;
       }
+    }
+    const torsoGraceMs = Math.max(graceMs, 950);
+    if (faceState.torso && faceState.missedMs > torsoGraceMs) {
+      faceState.torso.valid = false;
     }
     return;
   }
@@ -421,6 +438,86 @@ export function updateFaceFromLandmarks(
     const jawThreshold = TRACKING_CONFIG.fireBreathJawThreshold || 0.42;
     mouth.fireBreathActive = mouth.jawOpen > jawThreshold;
     mouth.valid = true;
+  }
+
+  // Estimate & smooth upper-body torso anchor (neck, shoulders, chest) for Susanoo & Tailed-Beast Cloak
+  if (faceState.torso) {
+    const torso = faceState.torso;
+    const eyeMid = {
+      x: (rawEyes.right.socket.x + rawEyes.left.socket.x) * 0.5,
+      y: (rawEyes.right.socket.y + rawEyes.left.socket.y) * 0.5,
+    };
+    const interEye = Math.max(24, faceState.interEyeDist || measuredInterEye || 100);
+    const rawCheekWidth = dist2D(mapPt(234), mapPt(454));
+    const eyeBasedFaceW = interEye * 2.15;
+    const faceWidth =
+      rawCheekWidth > 20
+        ? clamp(rawCheekWidth, eyeBasedFaceW * 0.78, eyeBasedFaceW * 1.25)
+        : eyeBasedFaceW;
+
+    // Slightly damp jaw-drop expansion so talking/Fire Breath doesn't bob the torso
+    const jawRatio = faceState.mouth ? clamp(faceState.mouth.jawOpen || 0, 0, 1) : 0;
+    const rawFaceH = Math.max(vLen, interEye * 1.45);
+    const stableFaceH = rawFaceH / (1 + jawRatio * 0.1);
+
+    // Shoulders follow head tilt organically (~45% of head roll)
+    const targetRoll = clamp(faceState.headRoll * 0.45, -0.55, 0.55);
+    const cosR = Math.cos(targetRoll);
+    const sinR = Math.sin(targetRoll);
+    const rightSign = rawEyes.right.socket.x >= rawEyes.left.socket.x ? 1 : -1;
+    const rx = rightSign * cosR;
+    const ry = rightSign * sinR;
+    const dx = -sinR;
+    const dy = cosR;
+
+    const targetWidth = clamp(faceWidth * 1.62, interEye * 3.1, interEye * 4.4);
+    const targetHeight = Math.max(stableFaceH * 1.18, targetWidth * 0.62);
+
+    const chinAnchorX = lerp(chin.x, eyeMid.x + dx * (stableFaceH * 0.58), 0.25);
+    const chinAnchorY = lerp(chin.y, eyeMid.y + dy * (stableFaceH * 0.58), 0.25);
+    const rawNeck = {
+      x: chinAnchorX + dx * (stableFaceH * 0.22),
+      y: chinAnchorY + dy * (stableFaceH * 0.22),
+    };
+    const shoulderMidX = rawNeck.x + dx * (stableFaceH * 0.24);
+    const shoulderMidY = rawNeck.y + dy * (stableFaceH * 0.24);
+    const halfW = targetWidth * 0.5;
+    const rawLeftShoulder = {
+      x: shoulderMidX - rx * halfW,
+      y: shoulderMidY - ry * halfW,
+    };
+    const rawRightShoulder = {
+      x: shoulderMidX + rx * halfW,
+      y: shoulderMidY + ry * halfW,
+    };
+    const rawChestCenter = {
+      x: shoulderMidX + dx * (targetHeight * 0.42),
+      y: shoulderMidY + dy * (targetHeight * 0.42),
+    };
+
+    const torsoAlpha = smoothFactor(11, dt);
+    if (!torso.valid) {
+      torso.neck = { x: rawNeck.x, y: rawNeck.y };
+      torso.leftShoulder = { x: rawLeftShoulder.x, y: rawLeftShoulder.y };
+      torso.rightShoulder = { x: rawRightShoulder.x, y: rawRightShoulder.y };
+      torso.chestCenter = { x: rawChestCenter.x, y: rawChestCenter.y };
+      torso.width = targetWidth;
+      torso.height = targetHeight;
+      torso.roll = targetRoll;
+    } else {
+      torso.neck.x = lerp(torso.neck.x, rawNeck.x, torsoAlpha);
+      torso.neck.y = lerp(torso.neck.y, rawNeck.y, torsoAlpha);
+      torso.leftShoulder.x = lerp(torso.leftShoulder.x, rawLeftShoulder.x, torsoAlpha);
+      torso.leftShoulder.y = lerp(torso.leftShoulder.y, rawLeftShoulder.y, torsoAlpha);
+      torso.rightShoulder.x = lerp(torso.rightShoulder.x, rawRightShoulder.x, torsoAlpha);
+      torso.rightShoulder.y = lerp(torso.rightShoulder.y, rawRightShoulder.y, torsoAlpha);
+      torso.chestCenter.x = lerp(torso.chestCenter.x, rawChestCenter.x, torsoAlpha);
+      torso.chestCenter.y = lerp(torso.chestCenter.y, rawChestCenter.y, torsoAlpha);
+      torso.width = lerp(torso.width, targetWidth, torsoAlpha);
+      torso.height = lerp(torso.height, targetHeight, torsoAlpha);
+      torso.roll = lerp(torso.roll, targetRoll, torsoAlpha);
+    }
+    torso.valid = true;
   }
 
   faceState.hasFace = true;

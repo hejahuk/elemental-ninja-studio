@@ -13,6 +13,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, lerp, randRange, SPRITES, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 const PUFF_BASE_RATE = 24;
@@ -21,7 +22,7 @@ const WISP_BASE_RATE = 16;
 const themedSpriteCache = new Map();
 
 function resolveSteamTheme(theme) {
-  if (!theme || theme.id === "classic") {
+  if (!theme || (theme.id === "classic" && !theme._hueShifted)) {
     return {
       steamPuff: SPRITES.steamPuff,
       warmGlow: SPRITES.fireAmbient,
@@ -36,7 +37,7 @@ function resolveSteamTheme(theme) {
   const key = `${s.primaryRgb || ""}|${f.primaryRgb || ""}|${w.primaryRgb || ""}`;
   let entry = themedSpriteCache.get(key);
   if (!entry) {
-    if (themedSpriteCache.size > 10) themedSpriteCache.clear();
+    if (themedSpriteCache.size > 24) themedSpriteCache.clear();
     const sCore = s.coreRgb || "244, 248, 255";
     const sPrim = s.primaryRgb || "214, 224, 238";
     const sSec = s.secondaryRgb || "148, 163, 184";
@@ -86,6 +87,8 @@ export function createSteamComboModule() {
   let wispAcc = 0;
   let collisionIntensity = 0;
   let collisionMid = { x: 0, y: 0, scale: 1 };
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   function spawnPuff(x, y, scale, maxPuffs, isExplosion = false) {
     if (maxPuffs <= 0) return;
@@ -139,17 +142,20 @@ export function createSteamComboModule() {
       puffAcc = 0;
       wispAcc = 0;
       collisionIntensity = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
     /**
      * Triggers an immediate dramatic mid-air Steam Explosion burst (e.g. when a launched
      * Fireball collides with an active Water bridge).
      */
-    spawnExplosion(x, y, scale = 1, quality = QUALITY_PRESETS.medium, soundEngine = null) {
+    spawnExplosion(x, y, scale = 1, quality = QUALITY_PRESETS.medium, soundEngine = null, meta = null) {
       const q = quality || QUALITY_PRESETS.medium;
-      const safeScale = clamp(scale || 1, 0.55, 2.2);
-      const maxPuffs = q.steamMaxPuffs || 48;
-      const maxWisps = q.steamMaxWisps || 28;
+      const mods = resolveEffectModifiers(meta, meta && meta.theme, lastVoiceBoost, lastBuilder);
+      const safeScale = clamp((scale || 1) * mods.scaleBoost, 0.55, 2.8);
+      const maxPuffs = scaleParticleCap(q.steamMaxPuffs || 48, mods.densityMult, 12, 160);
+      const maxWisps = scaleParticleCap(q.steamMaxWisps || 28, mods.densityMult, 8, 120);
 
       while (explosionFlashes.length >= 6) explosionFlashes.shift();
       explosionFlashes.push({
@@ -175,15 +181,21 @@ export function createSteamComboModule() {
       }
     },
 
-    update(rawDt, time, collision, quality = QUALITY_PRESETS.medium, soundEngine) {
+    update(rawDt, time, collision, quality = QUALITY_PRESETS.medium, soundEngine, meta = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
+      const mods = resolveEffectModifiers(meta, meta && meta.theme, lastVoiceBoost, lastBuilder);
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
 
-      if (puffs.length > q.steamMaxPuffs) {
-        puffs.splice(0, puffs.length - q.steamMaxPuffs);
+      const maxPuffs = scaleParticleCap(q.steamMaxPuffs || 48, mods.densityMult, 12, 160);
+      const maxWisps = scaleParticleCap(q.steamMaxWisps || 28, mods.densityMult, 8, 120);
+
+      if (puffs.length > maxPuffs) {
+        puffs.splice(0, puffs.length - maxPuffs);
       }
-      if (wisps.length > q.steamMaxWisps) {
-        wisps.splice(0, wisps.length - q.steamMaxWisps);
+      if (wisps.length > maxWisps) {
+        wisps.splice(0, wisps.length - maxWisps);
       }
 
       const target = collision ? collision.strength : 0;
@@ -196,22 +208,24 @@ export function createSteamComboModule() {
           soundEngine.playSteamHiss();
         }
 
-        puffAcc += (PUFF_BASE_RATE + collision.strength * 28) * dt;
-        wispAcc += (WISP_BASE_RATE + collision.strength * 22) * dt;
+        const scale = (collision.scale || 1) * mods.scaleBoost;
+        puffAcc += (PUFF_BASE_RATE + collision.strength * 28) * mods.densityMult * dt;
+        wispAcc += (WISP_BASE_RATE + collision.strength * 22) * mods.densityMult * dt;
 
-        let pCount = Math.min(Math.floor(puffAcc), q.steamMaxPuffs);
+        let pCount = Math.min(Math.floor(puffAcc), maxPuffs);
         puffAcc = Math.max(0, puffAcc - Math.floor(puffAcc));
         while (pCount-- > 0) {
-          spawnPuff(collision.x, collision.y, collision.scale, q.steamMaxPuffs, false);
+          spawnPuff(collision.x, collision.y, scale, maxPuffs, false);
         }
 
-        let wCount = Math.min(Math.floor(wispAcc), q.steamMaxWisps);
+        let wCount = Math.min(Math.floor(wispAcc), maxWisps);
         wispAcc = Math.max(0, wispAcc - Math.floor(wispAcc));
         while (wCount-- > 0) {
-          spawnWisp(collision.x, collision.y, collision.scale, q.steamMaxWisps, false);
+          spawnWisp(collision.x, collision.y, scale, maxWisps, false);
         }
       }
 
+      const buoyancyDelta = (mods.gravityMult - 1) * -65;
       for (let i = puffs.length - 1; i >= 0; i--) {
         const p = puffs[i];
         p.age += dt;
@@ -220,9 +234,10 @@ export function createSteamComboModule() {
           continue;
         }
         p.r += p.grow * dt;
+        p.vy += buoyancyDelta * dt;
         p.vx *= Math.exp(-1.5 * dt);
         p.vy *= Math.exp(-0.6 * dt);
-        p.x += (p.vx + Math.sin(time * 3.8 + p.seed) * 26) * dt;
+        p.x += (p.vx + Math.sin(time * 3.8 * mods.swirlMult + p.seed) * 26) * dt;
         p.y += p.vy * dt;
       }
 
@@ -248,7 +263,7 @@ export function createSteamComboModule() {
       }
     },
 
-    draw(ctx, time, theme = null) {
+    draw(ctx, time, theme = null, meta = null) {
       if (
         puffs.length === 0 &&
         wisps.length === 0 &&
@@ -258,6 +273,10 @@ export function createSteamComboModule() {
         return;
       }
 
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
       const sprites = resolveSteamTheme(theme);
 
       ctx.save();
@@ -266,9 +285,9 @@ export function createSteamComboModule() {
       if (collisionIntensity > 0.03) {
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
-        const flick = 0.82 + 0.18 * Math.sin(time * 24);
-        const r = 74 * collisionMid.scale * flick;
-        ctx.globalAlpha = clamp(collisionIntensity * 0.42, 0, 1);
+        const flick = 0.82 + 0.18 * Math.sin(time * 24 * swirlMult);
+        const r = 74 * collisionMid.scale * mods.scaleBoost * flick * clamp(0.7 + 0.3 * glowMult, 0.6, 1.7);
+        ctx.globalAlpha = clamp(collisionIntensity * 0.42 * glowMult, 0, 1);
         if (sprites.warmGlow) {
           ctx.drawImage(
             sprites.warmGlow,
@@ -301,12 +320,12 @@ export function createSteamComboModule() {
           const r = lerp(24, 158, 1 - Math.pow(1 - t, 2.2)) * ef.scale;
 
           if (sprites.warmGlow && sprites.coolGlow) {
-            ctx.globalAlpha = clamp(alpha * 0.55, 0, 1);
+            ctx.globalAlpha = clamp(alpha * 0.55 * glowMult, 0, 1);
             ctx.drawImage(sprites.warmGlow, ef.x - r, ef.y - r, r * 2, r * 2);
             ctx.drawImage(sprites.coolGlow, ef.x - r * 0.9, ef.y - r * 0.9, r * 1.8, r * 1.8);
           }
 
-          ctx.strokeStyle = `rgba(248, 250, 252, ${alpha * 0.88})`;
+          ctx.strokeStyle = `rgba(248, 250, 252, ${clamp(alpha * 0.88 * glowMult, 0, 1)})`;
           ctx.lineWidth = Math.max(1.5, 6 * ef.scale * (1 - t));
           ctx.beginPath();
           ctx.arc(ef.x, ef.y, r * 0.85, 0, Math.PI * 2);
@@ -326,7 +345,7 @@ export function createSteamComboModule() {
         }
 
         if (t < 0.45) {
-          const tintAlpha = (1 - t / 0.45) * alpha * 0.18;
+          const tintAlpha = (1 - t / 0.45) * alpha * 0.18 * glowMult;
           const tintSprite = p.tint === "warm" ? sprites.warmGlow : sprites.coolGlow;
           if (tintSprite) {
             ctx.save();
@@ -348,7 +367,7 @@ export function createSteamComboModule() {
         const alpha = Math.pow(1 - t, 1.3);
         const sprite = w.isCyan ? sprites.coolSpark : sprites.warmSpark;
         if (!sprite) continue;
-        ctx.globalAlpha = clamp(alpha * 0.85, 0, 1);
+        ctx.globalAlpha = clamp(alpha * 0.85 * glowMult, 0, 1);
         const r = w.size * (1 - t * 0.4) * 2.1;
         ctx.drawImage(sprite, w.x - r, w.y - r, r * 2, r * 2);
       }

@@ -1,24 +1,39 @@
 /**
  * Modular Visual Effects (VFX) Registry (`EFFECTS`)
  *
- * Central plug-and-play registry for all elemental and anime effects:
+ * Central plug-and-play registry for all elemental, fusion, dojutsu, and v3 cinematic VFX:
  *   - Per-hand effect factories (`fire`, `water`, `rasengan`, `lightning`, `wind`, `fist`)
  *     expose `createInstance()` so Hand 1 and Hand 2 maintain completely isolated particle
  *     pools and smoothing state.
- *   - Scene-level / combo modules (`eye`, `steam`, `combos`, `projectiles`, `fireBreath`)
- *     coordinate face/eye channels, two-hand elemental fusions, Shadow Clone POOF, swipe-to-launch
- *     projectiles, and mouth-open Katon Fire Breath.
+ *   - Scene-level / combo / cinematic modules:
+ *       `eye`, `steam`, `combos`, `projectiles`, `fireBreath`,
+ *       `tsukuyomi`, `impact`, `aura`, `afterimage`, `calligraphy`.
+ *   - Custom Element Builder utilities: `applyBuilderToTheme`, `shiftHexHue`, `shiftRgbStrHue`,
+ *     `normalizeBuilder`, `resolveEffectModifiers`.
  */
 
+import { createAfterimageModule } from "./afterimage.js";
+import { createBodyAuraModule } from "./aura.js";
+import { createCalligraphyModule } from "./calligraphy.js";
 import { createFusionComboModule } from "./combos.js";
 import { createEyeEffectModule } from "./eye.js";
 import { createFireInstance } from "./fire.js";
 import { createFireBreathModule } from "./fireBreath.js";
 import { createFistInstance } from "./fist.js";
+import { createImpactFrameModule } from "./impact.js";
 import { createLightningInstance } from "./lightning.js";
 import { createProjectileSystem } from "./projectiles.js";
 import { createRasenganInstance } from "./rasengan.js";
 import { createSteamComboModule } from "./steam.js";
+import {
+  applyBuilderToTheme,
+  DEFAULT_BUILDER,
+  normalizeBuilder,
+  resolveEffectModifiers,
+  shiftHexHue,
+  shiftRgbStrHue,
+} from "./themeUtils.js";
+import { createTsukuyomiModule } from "./tsukuyomi.js";
 import { createWaterInstance } from "./water.js";
 import { createWindInstance } from "./wind.js";
 
@@ -34,6 +49,11 @@ export const EFFECTS = {
   combos: createFusionComboModule(),
   projectiles: createProjectileSystem(),
   fireBreath: createFireBreathModule(),
+  tsukuyomi: createTsukuyomiModule(),
+  impact: createImpactFrameModule(),
+  aura: createBodyAuraModule(),
+  afterimage: createAfterimageModule(),
+  calligraphy: createCalligraphyModule(),
 };
 
 /**
@@ -87,15 +107,26 @@ export function getPerHandEffectIds() {
 }
 
 export {
+  applyBuilderToTheme,
+  createAfterimageModule,
+  createBodyAuraModule,
+  createCalligraphyModule,
   createEyeEffectModule,
   createFireBreathModule,
   createFireInstance,
   createFistInstance,
   createFusionComboModule,
+  createImpactFrameModule,
   createLightningInstance,
   createProjectileSystem,
   createRasenganInstance,
   createSteamComboModule,
+  createTsukuyomiModule,
   createWaterInstance,
   createWindInstance,
+  DEFAULT_BUILDER,
+  normalizeBuilder,
+  resolveEffectModifiers,
+  shiftHexHue,
+  shiftRgbStrHue,
 };

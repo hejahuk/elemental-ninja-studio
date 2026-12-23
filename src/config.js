@@ -532,6 +532,98 @@ export const EYE_STYLES = {
   },
 };
 
+export const AURA_MODES = {
+  off: {
+    id: "off",
+    label: "Off",
+    accent: "#94a3b8",
+  },
+  susanoo: {
+    id: "susanoo",
+    label: "Susanoo Ribcage",
+    accent: "#8b5cf6",
+  },
+  cloak: {
+    id: "cloak",
+    label: "Tailed-Beast Cloak",
+    accent: "#f97316",
+  },
+};
+
+export const ARCADE_MODES = {
+  off: {
+    id: "off",
+    label: "Off",
+    accent: "#94a3b8",
+  },
+  targets: {
+    id: "targets",
+    label: "Target Practice & Kunai",
+    accent: "#38bdf8",
+  },
+  seals: {
+    id: "seals",
+    label: "Hand-Seal Challenge",
+    accent: "#facc15",
+  },
+};
+
+export const DEFAULT_BUILDER = {
+  hueShift: 0,
+  glowScale: 1,
+  densityScale: 1,
+  swirlScale: 1,
+  gravityScale: 1,
+};
+
+export const BUILDER_PRESETS = {
+  default: {
+    id: "default",
+    label: "Default",
+    hueShift: 0,
+    glowScale: 1.0,
+    densityScale: 1.0,
+    swirlScale: 1.0,
+    gravityScale: 1.0,
+  },
+  sakura: {
+    id: "sakura",
+    label: "Sakura Petals",
+    hueShift: 315,
+    glowScale: 1.2,
+    densityScale: 1.35,
+    swirlScale: 0.85,
+    gravityScale: 0.45,
+  },
+  galaxy: {
+    id: "galaxy",
+    label: "Galaxy Rasengan",
+    hueShift: 70,
+    glowScale: 1.45,
+    densityScale: 1.3,
+    swirlScale: 1.55,
+    gravityScale: 0.3,
+  },
+  emerald: {
+    id: "emerald",
+    label: "Emerald Plasma",
+    hueShift: 135,
+    glowScale: 1.35,
+    densityScale: 1.2,
+    swirlScale: 1.35,
+    gravityScale: 0.75,
+  },
+  solar: {
+    id: "solar",
+    label: "Solar Flare",
+    hueShift: 22,
+    glowScale: 1.6,
+    densityScale: 1.4,
+    swirlScale: 1.45,
+    gravityScale: 0.6,
+  },
+};
+
 /* ----------------------------------------------------------------------------
    4. TRACKING & SMOOTHING PARAMETERS
    ---------------------------------------------------------------------------- */
@@ -540,6 +632,11 @@ export const TRACKING_CONFIG = {
   fingerExtendedRatio: 1.12,
   // Closed fist curls each finger tightly below this ratio
   fistCurledRatio: 1.04,
+  // Pinch-to-draw Calligraphy threshold: dist(thumb 4, index 8) / palmScale < 0.36
+  pinchThresholdRatio: 0.36,
+  // Open-palm flick speed multiplier (palmSpeed > palmScale * 4.8) & cooldown for Calligraphy ignite
+  openFlickSpeedFactor: 4.8,
+  openFlickCooldownSec: 0.7,
   // New elemental hand gesture must hold steady for 180 ms before switching
   gestureDebounceMs: 180,
   // Eye-cover gesture triggers slightly faster so covering an eye feels snappy
@@ -681,6 +778,18 @@ export const DEFAULT_SETTINGS = {
   projectilesEnabled: true,
   fireBreathEnabled: true,
   amaterasuEnabled: true,
+  tsukuyomiAuto: true,
+  tsukuyomiManual: false,
+  impactFramesEnabled: true,
+  auraMode: "off",          // "off" | "susanoo" | "cloak"
+  afterimageEnabled: false,
+  calligraphyEnabled: true,
+  arcadeMode: "off",        // "off" | "targets" | "seals"
+  facingMode: "user",       // "user" | "environment"
+  builderPreset: "default", // "default" | "sakura" | "galaxy" | "emerald" | "solar" | custom
+  customBuilder: { ...DEFAULT_BUILDER },
 };
 
 export const STORAGE_KEY = "elemental-ninja-studio:settings:v1";
+export const ARCADE_STORAGE_KEY = "elemental_ninja_studio_arcade_v1";
+export const CUSTOM_PRESETS_STORAGE_KEY = "elemental_ninja_studio_presets_v1";

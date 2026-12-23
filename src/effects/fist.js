@@ -13,6 +13,7 @@
 
 import { QUALITY_PRESETS } from "../config.js";
 import { clamp, lerp, randRange, createRadialSprite } from "../math.js";
+import { resolveEffectModifiers, scaleParticleCap } from "./themeUtils.js";
 
 const MAX_DT = 0.05;
 
@@ -72,7 +73,7 @@ function getSpritesForPalette(pal) {
   const key = `${pal.core.join(",")}|${pal.primary.join(",")}|${pal.outer.join(",")}`;
   let entry = spriteCache.get(key);
   if (!entry) {
-    if (spriteCache.size > 10) spriteCache.clear();
+    if (spriteCache.size > 24) spriteCache.clear();
     entry = {
       aura: createRadialSprite(128, [
         [0.0, rgba(pal.core, 0.88)],
@@ -103,6 +104,8 @@ export function createFistInstance() {
   let flareBoost = 0;
   let shakeAmount = 0;
   let punchCooldown = 0;
+  let lastVoiceBoost = 0;
+  let lastBuilder = null;
 
   function computeFistGeometry(slot) {
     if (!slot || !slot.active || !slot.points || slot.points.length < 21) {
@@ -137,13 +140,13 @@ export function createFistInstance() {
     });
   }
 
-  function triggerShockwavePunch(origin, scale, impulse, q) {
+  function triggerShockwavePunch(origin, scale, impulse, q, densityMult = 1) {
     const strength = clamp(impulse, 0.4, 1.0);
     flareBoost = Math.max(flareBoost, 0.85 + strength * 0.35);
     shakeAmount = Math.max(shakeAmount, clamp(strength * 0.9, 0.28, 1.0));
 
     // Spawn 3 staggered expanding radial shockwave rings (capped by q.fistMaxRings)
-    const maxRings = q.fistMaxRings ?? 6;
+    const maxRings = scaleParticleCap(q.fistMaxRings ?? 6, densityMult, 3, 14);
     const ringCount = Math.min(3, Math.max(1, maxRings));
     for (let i = 0; i < ringCount; i++) {
       while (shockwaves.length >= maxRings) shockwaves.shift();
@@ -161,8 +164,8 @@ export function createFistInstance() {
     }
 
     // Spawn crisp outward radial speed lines (capped by q.fistMaxSparks)
-    const maxLines = q.fistMaxSparks ?? 36;
-    const lineCount = Math.min(maxLines, Math.round(12 + strength * 12));
+    const maxLines = scaleParticleCap(q.fistMaxSparks ?? 36, densityMult, 12, 120);
+    const lineCount = Math.min(maxLines, Math.round((12 + strength * 12) * clamp(densityMult, 0.5, 1.8)));
     for (let i = 0; i < lineCount; i++) {
       while (speedLines.length >= maxLines) speedLines.shift();
       const ang = (i / lineCount) * Math.PI * 2 + randRange(-0.12, 0.12);
@@ -203,6 +206,8 @@ export function createFistInstance() {
       flareBoost = 0;
       shakeAmount = 0;
       punchCooldown = 0;
+      lastVoiceBoost = 0;
+      lastBuilder = null;
     },
 
     hasLiveVisuals(intensity) {
@@ -231,11 +236,15 @@ export function createFistInstance() {
 
     onDeactivate() {},
 
-    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium, meta = null) {
+    update(rawDt, time, slot, intensity, isActive, quality = QUALITY_PRESETS.medium, meta = null, theme = null) {
       const dt = clamp(rawDt, 0.0001, MAX_DT);
       const q = quality || QUALITY_PRESETS.medium;
-      const maxWisps = q.fistMaxSparks ?? q.fireMaxFlames ?? 36;
-      const maxRings = q.fistMaxRings ?? 6;
+      const mods = resolveEffectModifiers(meta, theme || (meta && meta.theme), lastVoiceBoost, lastBuilder);
+      lastVoiceBoost = mods.voiceBoost;
+      lastBuilder = mods.builder;
+
+      const maxWisps = scaleParticleCap(q.fistMaxSparks ?? q.fireMaxFlames ?? 36, mods.densityMult, 10, 140);
+      const maxRings = scaleParticleCap(q.fistMaxRings ?? 6, mods.densityMult, 3, 14);
 
       if (wisps.length > maxWisps) wisps.splice(0, wisps.length - maxWisps);
       if (shockwaves.length > maxRings) shockwaves.splice(0, shockwaves.length - maxRings);
@@ -252,6 +261,8 @@ export function createFistInstance() {
       shakeAmount = Math.max(0, shakeAmount - dt * 4.6);
       punchCooldown = Math.max(0, punchCooldown - dt);
 
+      const scale = lastScale * mods.scaleBoost;
+
       // Check for forward punch impulse from either `meta` or `slot`
       const punchImpulse = Math.max(
         meta && typeof meta.punchImpulse === "number" ? meta.punchImpulse : 0,
@@ -262,17 +273,17 @@ export function createFistInstance() {
       );
 
       if (isActive && anchor.valid && (punchTriggered || (punchImpulse > 0.2 && punchCooldown <= 0))) {
-        triggerShockwavePunch(anchor, lastScale, Math.max(punchImpulse, 0.65), q);
+        triggerShockwavePunch(anchor, scale, Math.max(punchImpulse, 0.65), q, mods.densityMult);
         punchCooldown = 0.35;
       }
 
       if (isActive && anchor.valid && intensity > 0.08) {
-        const rate = (q.fistWispRate ?? 36) * intensity * (1 + flareBoost * 0.7);
+        const rate = (q.fistWispRate ?? 36) * intensity * (1 + flareBoost * 0.7) * mods.densityMult;
         wispAcc += rate * dt;
         let count = Math.min(Math.floor(wispAcc), maxWisps);
         wispAcc = Math.max(0, wispAcc - Math.floor(wispAcc));
         while (count-- > 0) {
-          spawnWisp(anchor, lastScale, maxWisps);
+          spawnWisp(anchor, scale, maxWisps);
         }
       }
 
@@ -283,9 +294,9 @@ export function createFistInstance() {
           wisps.splice(i, 1);
           continue;
         }
-        w.vy -= 95 * lastScale * dt;
+        w.vy -= 95 * scale * mods.gravityMult * dt;
         w.vx *= Math.exp(-2.4 * dt);
-        w.x += (w.vx + Math.sin(time * 10 + w.seed) * 22 * lastScale) * dt;
+        w.x += (w.vx + Math.sin(time * 10 * mods.swirlMult + w.seed) * 22 * scale) * dt;
         w.y += w.vy * dt;
       }
 
@@ -302,7 +313,7 @@ export function createFistInstance() {
         }
         const t = sw.age / sw.life;
         const easeOut = 1 - Math.pow(1 - t, 2.4);
-        sw.r = lerp(18 * lastScale, sw.maxR, easeOut);
+        sw.r = lerp(18 * scale, sw.maxR, easeOut);
       }
 
       for (let i = speedLines.length - 1; i >= 0; i--) {
@@ -320,14 +331,18 @@ export function createFistInstance() {
       return { shakeAmount };
     },
 
-    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null) {
+    draw(ctx, time, slot, intensity, quality = QUALITY_PRESETS.medium, theme = null, meta = null) {
       if (!anchor.valid && wisps.length === 0 && shockwaves.length === 0 && speedLines.length === 0) {
         return;
       }
 
+      const mods = resolveEffectModifiers(meta, theme, lastVoiceBoost, lastBuilder);
+      if (theme && theme._builder) lastBuilder = theme._builder;
       const pal = resolvePalette(theme);
       const sprites = getSpritesForPalette(pal);
-      const scale = lastScale;
+      const scale = lastScale * mods.scaleBoost;
+      const glowMult = mods.glowMult;
+      const swirlMult = mods.swirlMult;
       const ax = anchor.x;
       const ay = anchor.y;
 
@@ -337,21 +352,21 @@ export function createFistInstance() {
       if (anchor.valid && intensity > 0.01) {
         const pulse =
           1 +
-          0.08 * Math.sin(time * 11.5) +
-          0.04 * Math.cos(time * 21.0) +
+          0.08 * Math.sin(time * 11.5 * swirlMult) +
+          0.04 * Math.cos(time * 21.0 * swirlMult) +
           flareBoost * 0.42;
 
         // 1. Intense pulsing chakra aura wrapping the clenched fist
         if (sprites.aura) {
-          const auraR = 84 * scale * pulse * (0.65 + 0.35 * intensity);
-          ctx.globalAlpha = clamp(intensity * (0.78 + flareBoost * 0.25), 0, 1);
+          const auraR = 84 * scale * pulse * (0.65 + 0.35 * intensity) * clamp(0.68 + 0.32 * glowMult, 0.55, 1.8);
+          ctx.globalAlpha = clamp(intensity * (0.78 + flareBoost * 0.25) * glowMult, 0, 1);
           ctx.drawImage(sprites.aura, ax - auraR, ay - auraR, auraR * 2, auraR * 2);
         }
 
         // Knuckle-wrapping chakra flares
         if (sprites.wisp && knuckles.length > 0) {
-          const knR = 26 * scale * pulse;
-          ctx.globalAlpha = clamp(intensity * 0.62, 0, 1);
+          const knR = 26 * scale * pulse * clamp(0.72 + 0.28 * glowMult, 0.6, 1.6);
+          ctx.globalAlpha = clamp(intensity * 0.62 * glowMult, 0, 1);
           for (let i = 0; i < knuckles.length; i++) {
             const k = knuckles[i];
             ctx.drawImage(sprites.wisp, k.x - knR, k.y - knR, knR * 2, knR * 2);
@@ -360,7 +375,7 @@ export function createFistInstance() {
 
         // Pulsing compressed chakra contour ring around fist
         const ringR = 36 * scale * pulse * (0.75 + 0.25 * intensity);
-        ctx.strokeStyle = rgba(pal.primary, clamp(intensity * 0.72, 0, 1));
+        ctx.strokeStyle = rgba(pal.primary, clamp(intensity * 0.72 * glowMult, 0, 1));
         ctx.lineWidth = (2.4 + flareBoost * 1.8) * scale;
         ctx.beginPath();
         const segs = 24;
@@ -368,8 +383,8 @@ export function createFistInstance() {
           const a = (i / segs) * Math.PI * 2;
           const jitter =
             1 +
-            0.09 * Math.sin(a * 5 + time * 14) +
-            0.06 * Math.cos(a * 8 - time * 19);
+            0.09 * Math.sin(a * 5 + time * 14 * swirlMult) +
+            0.06 * Math.cos(a * 8 - time * 19 * swirlMult);
           const px = ax + Math.cos(a) * ringR * jitter;
           const py = ay + Math.sin(a) * ringR * 0.9 * jitter;
           if (i === 0) ctx.moveTo(px, py);
@@ -380,8 +395,8 @@ export function createFistInstance() {
 
         // Crisp hot knuckle highlight core
         if (sprites.wisp) {
-          const coreR = 28 * scale * intensity * pulse;
-          ctx.globalAlpha = clamp(intensity * 0.85, 0, 1);
+          const coreR = 28 * scale * intensity * pulse * clamp(0.75 + 0.25 * glowMult, 0.65, 1.5);
+          ctx.globalAlpha = clamp(intensity * 0.85 * clamp(glowMult * 0.6 + 0.4, 0.6, 1.25), 0, 1);
           ctx.drawImage(sprites.wisp, ax - coreR, ay - coreR, coreR * 2, coreR * 2);
         }
       }
@@ -393,7 +408,7 @@ export function createFistInstance() {
           const t = w.age / w.life;
           const alpha = t < 0.16 ? t / 0.16 : Math.pow(1 - (t - 0.16) / 0.84, 1.35);
           const r = w.size * lerp(0.95, 0.35, t);
-          ctx.globalAlpha = clamp(alpha * 0.76, 0, 1);
+          ctx.globalAlpha = clamp(alpha * 0.76 * clamp(glowMult * 0.7 + 0.3, 0.6, 1.35), 0, 1);
           ctx.drawImage(sprites.wisp, w.x - r, w.y - r * 1.25, r * 2, r * 2.5);
         }
       }
@@ -406,14 +421,16 @@ export function createFistInstance() {
         const alpha = Math.pow(1 - t, 1.4);
 
         // Soft outer shock halo
-        ctx.strokeStyle = rgba(pal.secondary, alpha * 0.55);
+        ctx.strokeStyle = rgba(pal.secondary, clamp(alpha * 0.55 * glowMult, 0, 1));
         ctx.lineWidth = Math.max(1.5, sw.thickness * (1 - t * 0.55) * 2.1);
         ctx.beginPath();
         ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
         ctx.stroke();
 
         // Crisp high-pressure ring
-        ctx.strokeStyle = sw.isPrimary ? rgba(pal.core, alpha * 0.96) : rgba(pal.primary, alpha * 0.85);
+        ctx.strokeStyle = sw.isPrimary
+          ? rgba(pal.core, clamp(alpha * 0.96 * glowMult, 0, 1))
+          : rgba(pal.primary, clamp(alpha * 0.85 * glowMult, 0, 1));
         ctx.lineWidth = Math.max(1.1, sw.thickness * (1 - t * 0.65));
         ctx.beginPath();
         ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
@@ -428,7 +445,9 @@ export function createFistInstance() {
         const alpha = Math.pow(1 - t, 1.25);
         const len = sl.len * (1 - t * 0.3);
 
-        ctx.strokeStyle = t < 0.35 ? rgba(pal.core, alpha) : rgba(pal.primary, alpha * 0.85);
+        ctx.strokeStyle = t < 0.35
+          ? rgba(pal.core, clamp(alpha * glowMult, 0, 1))
+          : rgba(pal.primary, clamp(alpha * 0.85 * glowMult, 0, 1));
         ctx.lineWidth = Math.max(1.0, sl.width * (1 - t * 0.55));
         ctx.beginPath();
         ctx.moveTo(sl.x, sl.y);
